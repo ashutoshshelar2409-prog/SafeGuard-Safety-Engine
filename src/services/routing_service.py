@@ -16,6 +16,7 @@ from src.providers.routing_provider import RoutingProvider, OSRMProvider
 from src.services.safety_engine_adapter import SafetyEngineAdapter
 from src.services.route_ranking import RouteRankingService
 from src.services.route_annotations import annotate_routes
+from src.processing.dataset_updater import compute_freshness_summary
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +56,35 @@ class RoutingService:
         self._route_cache_lock = threading.Lock()
         self._route_cache: Dict[Tuple, Tuple[float, List[Route]]] = {}
         self._route_cache_ttl = 120.0
+
+    def invalidate_cache(self) -> None:
+        """Clear cached OSRM/route results when underlying safety data changes."""
+        with self._route_cache_lock:
+            self._route_cache.clear()
+
+    @staticmethod
+    def _build_confidence_indicator(
+        evaluated_routes: List[EvaluatedRoute],
+        freshness: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Derive a transparent confidence indicator from coverage + dataset freshness."""
+        coverages = [r.data_coverage for r in evaluated_routes]
+        has_supported = any(c == "supported" for c in coverages)
+        freshness_status = freshness.get("overall_status", "unknown")
+
+        if has_supported and freshness_status == "fresh":
+            level, label = "high", "High confidence · Live OSM data"
+        elif has_supported:
+            level, label = "medium", "Moderate confidence · Curated data"
+        else:
+            level, label = "low", "Limited coverage · Baseline estimate"
+
+        return {
+            "level": level,
+            "label": label,
+            "freshness_status": freshness_status,
+            "max_age_seconds": freshness.get("max_age_seconds"),
+        }
 
     def _get_routes_fast(self, provider: RoutingProvider, request: RouteRequest) -> List[Route]:
         """Fetch routes from provider, caching live OSRM geometry for 2 minutes so
@@ -151,6 +181,8 @@ class RoutingService:
                         walking=walking and not provider.is_demo)
 
         # Step 7: Identify designated winners for frontend badges
+        freshness = compute_freshness_summary(self.adapter.data_dir)
+        confidence = self._build_confidence_indicator(ordered_routes, freshness)
         return {
             "status": "success",
             "query": {
@@ -167,6 +199,8 @@ class RoutingService:
                 f"{tag}_route_id": next((r.route.route_id for r in ranked_routes if tag in r.tags), None)
                 for tag in ("fastest", "safest", "balanced")
             },
+            "data_freshness": freshness,
+            "confidence": confidence,
             "disclaimer": (
                 "SafeGuard safety scores are contextual analytical estimates based on available historical "
                 "and environmental datasets and do not guarantee personal safety."
@@ -226,6 +260,8 @@ class RoutingService:
         emergency_data = getattr(self.adapter.engine, "emergency_df", None)
         annotate_routes(ordered_routes, community_reports, lighting_data, emergency_data=emergency_data)
 
+        freshness = compute_freshness_summary(self.adapter.data_dir)
+        confidence = self._build_confidence_indicator(ordered_routes, freshness)
         return {
             "status": "success",
             "total_routes_evaluated": len(ranked_routes),
@@ -233,6 +269,8 @@ class RoutingService:
                 f"{tag}_route_id": next((r.route.route_id for r in ranked_routes if tag in r.tags), None)
                 for tag in ("fastest", "safest", "balanced")
             },
+            "data_freshness": freshness,
+            "confidence": confidence,
             "disclaimer": (
                 "SafeGuard safety scores are contextual analytical estimates based on available historical "
                 "and environmental datasets and do not guarantee personal safety."

@@ -160,3 +160,7 @@ export async function syncUser({ clerkUserId, displayName, email, avatarUrl }) {
   });
   return parseJsonResponse(res);
 }
+
+export function getEventsUrl() {
+  return `${API_BASE}/events`;
+}

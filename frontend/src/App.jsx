@@ -22,6 +22,7 @@ import {
   fetchMyRewards,
   fetchPresets,
   fetchReports,
+  getEventsUrl,
   searchPlaces,
   submitReport,
   syncUser,
@@ -171,6 +172,7 @@ export default function App({ clerkEnabled = false }) {
   const [nightMode, setNightMode] = useState(true);
 
   const [routes, setRoutes] = useState([]);
+  const [routeConfidence, setRouteConfidence] = useState(null);
   const [selectedRouteId, setSelectedRouteId] = useState(null);
   const [loadingRoutes, setLoadingRoutes] = useState(false);
   const [routeError, setRouteError] = useState("");
@@ -291,6 +293,7 @@ export default function App({ clerkEnabled = false }) {
           : await calculateRoutes({ origin: orig, destination: dest, preferredRanking: pref, nightMode: night });
         if (routeRequestId.current !== id) return null;
         const nextRoutes = data.routes || [];
+        setRouteConfidence(data.confidence || null);
         if (!exactRoutes) {
           if (routeCacheRef.current.size > 40) routeCacheRef.current.clear();
           routeCacheRef.current.set(cacheKey, nextRoutes);
@@ -328,6 +331,40 @@ export default function App({ clerkEnabled = false }) {
     })();
     return () => { mounted = false; };
   }, [refreshReports]);
+
+  // Real-time Server-Sent Events subscription for live safety updates
+  const activeRouteDepsRef = useRef({ origin: null, destination: null, rankingMode: "safest", nightMode: true, runRouteSearch: null });
+  activeRouteDepsRef.current = { origin, destination, rankingMode, nightMode, runRouteSearch };
+
+  useEffect(() => {
+    if (typeof EventSource === "undefined" || isAdminRoute) return undefined;
+    const es = new EventSource(getEventsUrl());
+
+    const handleLiveUpdate = (e) => {
+      let payload = {};
+      try { payload = JSON.parse(e.data || "{}"); } catch {}
+      routeCacheRef.current.clear();
+      refreshReports();
+      if (payload.summary) {
+        setVerificationBanner({
+          summary: payload.summary,
+          isNewlyVerified: Boolean(payload.is_newly_verified ?? true),
+        });
+      }
+      const { origin: o, destination: d, rankingMode: pref, nightMode: night, runRouteSearch: search } = activeRouteDepsRef.current;
+      if (o && d && search) {
+        search({ orig: o, dest: d, pref, night, bypassCache: true });
+      }
+    };
+
+    es.addEventListener("report_verified", handleLiveUpdate);
+    es.addEventListener("dataset_updated", handleLiveUpdate);
+    return () => {
+      es.removeEventListener("report_verified", handleLiveUpdate);
+      es.removeEventListener("dataset_updated", handleLiveUpdate);
+      es.close();
+    };
+  }, [isAdminRoute, refreshReports]);
 
   const handleLocationDetected = useCallback((coords) => {
     setLiveGps(coords);
@@ -822,6 +859,7 @@ export default function App({ clerkEnabled = false }) {
                 alternatives={routes}
                 isSelected={route.route_id === selectedRouteId}
                 isHighlighted={highlightedRouteIds.includes(route.route_id)}
+                confidence={routeConfidence}
                 onSelect={setSelectedRouteId}
                 onShare={handleShareWalk}
               />

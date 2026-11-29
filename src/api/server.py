@@ -25,6 +25,7 @@ except ImportError:
 from http.server import BaseHTTPRequestHandler
 
 import mimetypes
+import queue
 import sys
 import urllib.parse
 from typing import Dict, Any, Optional, List
@@ -40,10 +41,14 @@ from src.services.safety_engine import SafetyEngine
 from src.services.safety_engine_adapter import SafetyEngineAdapter, SafetyEngineIntegrationError
 from src.services.community_service import CommunityReportService
 from src.services.places_service import get_presets, search_places
+from src.services.event_bus import EventBus, format_sse_message
+from src.services.scheduler_service import SafetyUpdateScheduler
+from src.processing.dataset_updater import DatasetUpdater, compute_freshness_summary
 from src.processing.report_validation import ReportValidationError
 from src.storage.report_store import ReportStore
 from src.storage.rewards_db import RewardsDatabase
 from src.providers.routing_provider import RoutingProvider
+from src.utils.logging_config import configure_logging
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +65,7 @@ LEADERBOARD_PATHS = {"/leaderboard", "/api/leaderboard"}
 REWARDS_ME_PATHS = {"/rewards/me", "/api/rewards/me"}
 REWARDS_CLAIM_PATHS = {"/rewards/claim-coupon", "/api/rewards/claim-coupon"}
 USERS_SYNC_PATHS = {"/users/sync", "/api/users/sync"}
+EVENTS_PATHS = {"/events", "/api/events"}
 
 REPORT_ITEM_PATTERN = re.compile(r"^/(?:api/)?reports/([a-zA-Z0-9_\-]+)$")
 REPORT_REVIEW_PATTERN = re.compile(r"^/(?:api/)?reports/([a-zA-Z0-9_\-]+)/review$")
@@ -77,11 +83,87 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
     routing_service: Optional[RoutingService] = None
     report_service: Optional[CommunityReportService] = None
     rewards_db: Optional[RewardsDatabase] = None
+    event_bus: Optional[EventBus] = None
+    scheduler: Optional[SafetyUpdateScheduler] = None
+
+    def _handle_sse_stream(self) -> None:
+        """Stream privacy-safe real-time safety updates over Server-Sent Events."""
+        self.send_response(200)
+        origin = self.headers.get("Origin", "") if getattr(self, "headers", None) else ""
+        if origin and origin.rstrip("/") in self._allowed_cors_origins():
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache, no-store")
+        self.send_header("Connection", "keep-alive")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+
+        bus = self._get_event_bus()
+        sub_q = bus.subscribe()
+        try:
+            self.wfile.write(format_sse_message("connected", {"status": "subscribed"}))
+            self.wfile.flush()
+            while True:
+                try:
+                    evt = sub_q.get(timeout=15.0)
+                    self.wfile.write(format_sse_message(evt["type"], evt["data"]))
+                    self.wfile.flush()
+                except queue.Empty:
+                    self.wfile.write(b": heartbeat\n\n")
+                    self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            pass
+        finally:
+            bus.unsubscribe(sub_q)
+
+    def _handle_review_update(self, report_id: str, body: Dict[str, Any]) -> None:
+        """Shared handler for POST/PATCH /api/reports/{id}/review with cache invalidation & SSE."""
+        report_svc = self.report_service or CommunityReportService()
+        new_status = body.get("status") or body.get("review_status")
+        if not new_status:
+            self._send_error_response(400, "Missing required 'status' field in review payload.")
+            return
+        try:
+            result = report_svc.update_review_status(
+                report_id,
+                str(new_status),
+                category=body.get("category"),
+                severity=body.get("severity"),
+            )
+            if not result:
+                self._send_error_response(404, f"Report '{report_id}' not found.")
+                return
+            updated, event = result
+            if str(new_status).lower() == "verified":
+                self._get_rewards_db().award_verification_bonus(report_id)
+
+            # Invalidate route cache and broadcast privacy-safe SSE event
+            if self.routing_service is not None:
+                self.routing_service.invalidate_cache()
+            self._get_event_bus().publish("report_verified", event.to_dict())
+
+            self._send_json_response(200, {
+                "status": "success",
+                "message": f"Report '{report_id}' review status updated to '{new_status}'.",
+                "report": updated,
+                "verification_event": event.to_dict(),
+            })
+        except ReportValidationError as exc:
+            self._send_error_response(400, str(exc), errors=exc.errors)
+        except Exception:
+            logger.exception("Unexpected error updating report review")
+            self._send_error_response(500, "Internal server error. Check server logs.")
 
     def _get_rewards_db(self) -> RewardsDatabase:
         if SafeGuardRequestHandler.rewards_db is None:
             SafeGuardRequestHandler.rewards_db = RewardsDatabase()
         return SafeGuardRequestHandler.rewards_db
+
+    def _get_event_bus(self) -> EventBus:
+        if SafeGuardRequestHandler.event_bus is None:
+            SafeGuardRequestHandler.event_bus = EventBus()
+        return SafeGuardRequestHandler.event_bus
 
     def _normalize_path(self) -> str:
         """Parses and normalizes the request URL path (stripping trailing slash)."""
@@ -227,6 +309,11 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
 
         # 1. Health check
         if path in HEALTH_PATHS:
+            data_dir = (
+                self.routing_service.adapter.data_dir
+                if self.routing_service and getattr(self.routing_service, "adapter", None)
+                else "data/raw"
+            )
             payload = {
                 "status": "healthy",
                 "service": "safeguard-routing-engine",
@@ -235,10 +322,19 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
                 "modules": {
                     "routing": "active",
                     "safety_scoring": "active",
-                    "community_reports": "active"
-                }
+                    "community_reports": "active",
+                    "sse_events": "active",
+                    "scheduler": "active" if (self.scheduler and self.scheduler.status().get("running")) else "standby",
+                },
+                "data_freshness": compute_freshness_summary(data_dir),
+                "scheduler": self.scheduler.status() if self.scheduler else {"running": False},
             }
             self._send_json_response(200, payload)
+            return
+
+        # 1a. Real-time Server-Sent Events (SSE) stream
+        if path in EVENTS_PATHS:
+            self._handle_sse_stream()
             return
 
         # 1b. Serve uploaded report evidence images safely
@@ -623,31 +719,7 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
         if review_match:
             if not self._check_admin_key():
                 return
-            report_svc = self.report_service or CommunityReportService()
-            report_id = review_match.group(1)
-            new_status = body.get("status") or body.get("review_status")
-            if not new_status:
-                self._send_error_response(400, "Missing required 'status' field in review payload.")
-                return
-            try:
-                result = report_svc.update_review_status(report_id, str(new_status), category=body.get("category"), severity=body.get("severity"))
-                if not result:
-                    self._send_error_response(404, f"Report '{report_id}' not found.")
-                    return
-                updated, event = result
-                if str(new_status).lower() == "verified":
-                    self._get_rewards_db().award_verification_bonus(report_id)
-                self._send_json_response(200, {
-                    "status": "success",
-                    "message": f"Report '{report_id}' review status updated to '{new_status}'.",
-                    "report": updated,
-                    "verification_event": event.to_dict()
-                })
-            except ReportValidationError as exc:
-                self._send_error_response(400, str(exc), errors=exc.errors)
-            except Exception as exc:
-                logger.exception("Unexpected error updating report review")
-                self._send_error_response(500, "Internal server error. Check server logs.")
+            self._handle_review_update(review_match.group(1), body)
             return
 
     def do_PATCH(self):
@@ -667,32 +739,7 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
         if body is None:
             return
 
-        report_svc = self.report_service or CommunityReportService()
-        report_id = review_match.group(1)
-        new_status = body.get("status") or body.get("review_status")
-        if not new_status:
-            self._send_error_response(400, "Missing required 'status' field in review payload.")
-            return
-
-        try:
-            result = report_svc.update_review_status(report_id, str(new_status), category=body.get("category"), severity=body.get("severity"))
-            if not result:
-                self._send_error_response(404, f"Report '{report_id}' not found.")
-                return
-            updated, event = result
-            if str(new_status).lower() == "verified":
-                self._get_rewards_db().award_verification_bonus(report_id)
-            self._send_json_response(200, {
-                "status": "success",
-                "message": f"Report '{report_id}' review status updated to '{new_status}'.",
-                "report": updated,
-                "verification_event": event.to_dict()
-            })
-        except ReportValidationError as exc:
-            self._send_error_response(400, str(exc), errors=exc.errors)
-        except Exception as exc:
-            logger.exception("Unexpected error updating report review")
-            self._send_error_response(500, "Internal server error. Check server logs.")
+        self._handle_review_update(review_match.group(1), body)
 
     def do_PUT(self):
         """Rejects PUT with proper 405 or 404."""
@@ -855,6 +902,8 @@ def create_server(
     else:
         routing_svc = routing_service
 
+    if SafeGuardRequestHandler.event_bus is None:
+        SafeGuardRequestHandler.event_bus = EventBus()
     SafeGuardRequestHandler.routing_service = routing_svc
     SafeGuardRequestHandler.report_service = report_svc
     DefaultHTTPServer.allow_reuse_address = True
@@ -871,7 +920,7 @@ def run_server(host: str = "127.0.0.1", port: int = 8000):
             """No-op fallback for environments without python-dotenv."""
             return False
     load_dotenv()
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+    configure_logging()
 
     # Resolve configuration from environment variables
     report_store_cfg = os.environ.get("SAFEGUARD_REPORT_STORE", "memory").lower()
@@ -904,11 +953,30 @@ def run_server(host: str = "127.0.0.1", port: int = 8000):
         routing_provider=routing_provider,
         data_dir="data/raw"
     )
+
+    scheduler: Optional[SafetyUpdateScheduler] = None
+    if os.environ.get("SAFEGUARD_DISABLE_SCHEDULER", "").lower() not in ("1", "true", "yes"):
+        routing_svc = SafeGuardRequestHandler.routing_service
+
+        def _on_datasets_updated(_result):
+            if routing_svc is not None:
+                routing_svc.adapter.reload_data()
+                routing_svc.invalidate_cache()
+
+        scheduler = SafetyUpdateScheduler(
+            updater=DatasetUpdater(data_dir="data/raw"),
+            on_datasets_updated=_on_datasets_updated,
+            event_bus=SafeGuardRequestHandler.event_bus,
+        )
+        SafeGuardRequestHandler.scheduler = scheduler
+        scheduler.start(run_immediately=False)
+
     print(f"==================================================", flush=True)
     print(f" SafeGuard Routing & Safety API Server (Members 2 & 4)", flush=True)
     print(f" Running on http://{host}:{port}", flush=True)
     print(f" Demo Website:  GET   http://{host}:{port}/", flush=True)
     print(f" Health check:  GET   http://{host}:{port}/api/health", flush=True)
+    print(f" Live Events:   GET   http://{host}:{port}/api/events (SSE)", flush=True)
     print(f" Calculate:     POST  http://{host}:{port}/api/routes/calculate", flush=True)
     print(f" Compare:       POST  http://{host}:{port}/api/routes/compare", flush=True)
     print(f" Submit Report: POST  http://{host}:{port}/api/reports", flush=True)
@@ -921,6 +989,8 @@ def run_server(host: str = "127.0.0.1", port: int = 8000):
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nShutting down server...", flush=True)
+        if scheduler is not None:
+            scheduler.stop()
         server.server_close()
 
 

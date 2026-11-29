@@ -50,6 +50,7 @@ export default function RouteCard({
   alternatives,
   isSelected,
   isHighlighted,
+  confidence,
   onSelect,
   onShare,
 }) {
@@ -127,6 +128,22 @@ export default function RouteCard({
           <span className="meta-chip">{helpSpot.label}</span>
         )}
         <span className="meta-chip">{route.distance_km.toFixed(1)} km</span>
+        {confidence?.label && (
+          <span
+            className="meta-chip"
+            title={`Dataset status: ${confidence.freshness_status || "unknown"}`}
+            style={{
+              color:
+                confidence.level === "high"
+                  ? "var(--mint)"
+                  : confidence.level === "low"
+                    ? "var(--amber)"
+                    : "var(--muted)",
+            }}
+          >
+            {confidence.label}
+          </span>
+        )}
       </div>
 
       <div className="route-card-actions" onClick={(e) => e.stopPropagation()}>

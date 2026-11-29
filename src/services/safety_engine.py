@@ -8,6 +8,7 @@ and generates transparent weighted final safety score output.
 import csv
 import json
 import os
+import threading
 from typing import Callable, Dict, Any, Optional, Union, List
 
 try:
@@ -77,6 +78,7 @@ class SafetyEngine:
         """
         self.data_dir = data_dir
         self._community_reports_provider = community_reports_provider
+        self._data_lock = threading.RLock()
         self.crime_df = pd.DataFrame() if HAS_PANDAS else []
         self.lighting_df = pd.DataFrame() if HAS_PANDAS else []
         self.emergency_df = pd.DataFrame() if HAS_PANDAS else []
@@ -94,8 +96,17 @@ class SafetyEngine:
             return self._community_reports_provider()
         return self.community_reports
 
+    def reload_data(self) -> None:
+        """Thread-safe hot-reload of raw safety datasets from disk."""
+        with self._data_lock:
+            self.load_data()
+
     def load_data(self) -> None:
         """Loads and validates default raw data files from the data directory."""
+        with self._data_lock:
+            self._load_data_unlocked()
+
+    def _load_data_unlocked(self) -> None:
         crime_path = os.path.join(self.data_dir, "crime.csv")
         lighting_path = os.path.join(self.data_dir, "lighting.csv")
         emergency_path = os.path.join(self.data_dir, "emergency_services.csv")
@@ -178,23 +189,25 @@ class SafetyEngine:
         else:
             raise ValueError("Invalid route_input provided. Expected Route object, dict, or JSON file path.")
 
-        # Ensure safety data is loaded
-        is_empty = (self.crime_df.empty if HAS_PANDAS else len(self.crime_df) == 0)
-        if is_empty and os.path.exists(os.path.join(self.data_dir, "crime.csv")):
-            self.load_data()
+        with self._data_lock:
+            # Ensure safety data is loaded
+            is_empty = (self.crime_df.empty if HAS_PANDAS else len(self.crime_df) == 0)
+            if is_empty and os.path.exists(os.path.join(self.data_dir, "crime.csv")):
+                self.load_data()
 
-        # Step 1: Filter safety data near the route buffer
-        nearby_crime = filter_data_near_route(route.coordinates, self.crime_df, radius_km=1.0)
-        nearby_lighting = filter_data_near_route(route.coordinates, self.lighting_df, radius_km=1.0)
-        nearby_infra = filter_data_near_route(route.coordinates, self.infrastructure_df, radius_km=1.0)
-        nearby_community = filter_reports_near_route(route.coordinates, self._current_reports(), radius_km=1.0)
+            # Step 1: Filter safety data near the route buffer
+            nearby_crime = filter_data_near_route(route.coordinates, self.crime_df, radius_km=1.0)
+            nearby_lighting = filter_data_near_route(route.coordinates, self.lighting_df, radius_km=1.0)
+            nearby_infra = filter_data_near_route(route.coordinates, self.infrastructure_df, radius_km=1.0)
+            nearby_community = filter_reports_near_route(route.coordinates, self._current_reports(), radius_km=1.0)
+            emergency_df = self.emergency_df
 
         # Track data availability separately for each factor (do not assume missing data = safe)
         has_lighting = bool(not nearby_lighting.empty if hasattr(nearby_lighting, "empty") else len(nearby_lighting) > 0)
         has_crime = bool(not nearby_crime.empty if hasattr(nearby_crime, "empty") else len(nearby_crime) > 0)
         has_infra = bool(not nearby_infra.empty if hasattr(nearby_infra, "empty") else len(nearby_infra) > 0)
         has_community = bool(len(nearby_community) > 0)
-        emergency_is_empty = (self.emergency_df.empty if hasattr(self.emergency_df, "empty") else len(self.emergency_df) == 0)
+        emergency_is_empty = (emergency_df.empty if hasattr(emergency_df, "empty") else len(emergency_df) == 0)
         has_emergency = not emergency_is_empty
 
         data_availability = {
@@ -234,7 +247,7 @@ class SafetyEngine:
         breakdown = {
             "lighting": calculate_lighting_score(nearby_lighting),
             "crime": calculate_crime_score(nearby_crime, route_km=route_km),
-            "emergency_access": calculate_emergency_score(route.coordinates, self.emergency_df),
+            "emergency_access": calculate_emergency_score(route.coordinates, emergency_df),
             "infrastructure": calculate_infrastructure_score(nearby_infra),
             "community": calculate_community_score(nearby_community, route_km=route_km)
         }

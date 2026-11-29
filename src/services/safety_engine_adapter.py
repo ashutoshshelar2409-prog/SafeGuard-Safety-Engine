@@ -39,6 +39,11 @@ class SafetyEngineAdapter:
         self.engine = engine if engine is not None else SafetyEngine(data_dir=data_dir)
         self._data_loaded = False
 
+    def reload_data(self) -> None:
+        """Force a thread-safe reload of SafetyEngine datasets from disk."""
+        self._data_loaded = False
+        self.ensure_data_loaded()
+
     def ensure_data_loaded(self) -> None:
         """
         Calls Member 1's real `load_data()` method and verifies data availability.

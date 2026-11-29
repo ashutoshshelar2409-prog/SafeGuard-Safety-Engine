@@ -68,7 +68,7 @@ class TestRouteAnnotations(unittest.TestCase):
             duration_minutes=9.0,
         )
         self.assertEqual(result["label"], "Route A")
-        self.assertEqual(result["duration_text"], "9 min")
+        self.assertEqual(result["duration_text"], "00:09:00")
         self.assertTrue(result["has_observation"])
         self.assertIn("near bus stand", result["observation"])
         self.assertEqual(result["observation_verified_at"], "2026-10-01T20:30:00Z")
@@ -95,7 +95,7 @@ class TestRouteAnnotations(unittest.TestCase):
             duration_minutes=12.0,
         )
         self.assertEqual(result["label"], "Route B")
-        self.assertEqual(result["duration_text"], "12 min")
+        self.assertEqual(result["duration_text"], "00:12:00")
         self.assertFalse(result["has_observation"])
         self.assertEqual(result["observation"], DEFAULT_OBSERVATION)
         self.assertIsNone(result["observation_verified_at"])
@@ -109,7 +109,7 @@ class TestRouteAnnotations(unittest.TestCase):
         )
         self.assertFalse(result["has_observation"])
         self.assertEqual(result["observation"], DEFAULT_OBSERVATION)
-        self.assertEqual(result["duration_text"], "")
+        self.assertEqual(result["duration_text"], "00:00:00")
 
     def test_condition_report_prioritized_over_harassment(self):
         """Street-condition category should be chosen over non-condition categories."""

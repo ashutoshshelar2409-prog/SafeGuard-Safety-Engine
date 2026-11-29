@@ -53,7 +53,7 @@ class TestScoring(unittest.TestCase):
         score_1km = calculate_crime_score(crime_1km, route_km=1.0)
 
         self.assertEqual(score_10km, score_1km)
-        self.assertEqual(score_10km, 90.0)  # 1.0 crime/km with MAX 10.0 -> 90.0
+        self.assertEqual(score_10km, 45.0)  # 50-point baseline discounted by 10%
 
     def test_community_length_bias_fix(self):
         """
@@ -67,7 +67,16 @@ class TestScoring(unittest.TestCase):
         score_1km = calculate_community_score(reports_1km, route_km=1.0)
 
         self.assertEqual(score_10km, score_1km)
-        self.assertEqual(score_10km, 80.0)  # 1.0 severity/km with MAX 5.0 -> 80.0
+        self.assertEqual(score_10km, 40.0)  # 50-point baseline discounted by 20%
+
+    def test_first_adverse_record_lowers_neutral_score(self):
+        for scorer, record, expected in (
+            (calculate_crime_score, {"crime_count": 1}, 47.5),
+            (calculate_community_score, {"severity": 1}, 45.0),
+        ):
+            self.assertEqual(scorer([], route_km=2), 50)
+            self.assertEqual(scorer([record], route_km=2), expected)
+            self.assertLess(scorer([record, record], route_km=2), expected)
 
     def test_lighting_score_directionality(self):
         """Verify that better lighting quality leads to a HIGHER lighting safety score."""

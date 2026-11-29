@@ -1,0 +1,7 @@
+area,latitude,longitude,lighting_quality,light_id,light_status,observed_on,data_source
+Demo Block A,12.9718,77.5948,0,DEMO-L01,broken,2026-10-31,synthetic
+Demo Block B,12.9732,77.5961,20,DEMO-L02,flickering,2026-10-31,synthetic
+Demo Block C,12.9749,77.5982,85,DEMO-L03,working,2026-10-31,synthetic
+Demo Block D,12.9778,77.6013,0,DEMO-L04,broken,2026-10-31,synthetic
+Demo Block E,12.9818,77.6052,0,DEMO-L05,broken,2026-10-31,synthetic
+Demo Block F,12.9852,77.6098,90,DEMO-L06,working,2026-10-31,synthetic

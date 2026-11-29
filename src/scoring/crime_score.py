@@ -3,7 +3,7 @@ Crime Safety Score Calculation.
 Computes a 0–100 safety factor score based on historical crime data near a route.
 
 Calculated per-kilometre to eliminate route length bias.
-Higher crime density (crimes/km) -> lower safety score (100 = safer, 0 = less safe).
+Higher crime density (crimes/km) -> lower safety score (50 = baseline, 0 = less safe).
 """
 
 from typing import Union, List, Dict, Any, Optional
@@ -80,4 +80,5 @@ def calculate_crime_score(
         invert=True
     )
 
-    return float(round(score, 2))
+    # Incident density discounts the same baseline used when no records match.
+    return float(round(empty_default * score / 100.0, 2))

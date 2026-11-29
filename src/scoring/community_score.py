@@ -2,7 +2,7 @@
 Community Reports Safety Score Calculation.
 Computes a 0–100 safety factor score based on user community reports along a route.
 Calculated per-kilometre to eliminate route length bias.
-Higher report severity density (severity/km) -> lower safety score (100 = no reports, 0 = severe reports).
+Higher report severity density (severity/km) -> lower safety score (50 = baseline, 0 = severe reports).
 """
 
 from typing import List, Dict, Any, Optional, Union
@@ -70,4 +70,5 @@ def calculate_community_score(
         invert=True
     )
 
-    return float(round(score, 2))
+    # Incident density discounts the same baseline used when no records match.
+    return float(round(empty_default * score / 100.0, 2))

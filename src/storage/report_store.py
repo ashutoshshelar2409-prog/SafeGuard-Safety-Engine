@@ -18,6 +18,7 @@ Privacy Safeguards:
 - Public query endpoints exclusively export sanitized dictionaries via `to_public_dict()`.
 """
 
+from copy import copy
 import json
 import logging
 import os
@@ -166,12 +167,19 @@ class ReportStore:
         return [r.to_public_dict() for r in reports]
 
     def update_review_status(self, report_id: str, new_status: ReviewStatus) -> Optional[CommunityReport]:
-        """Updates the review status of an existing report."""
+        """Updates the review status of an existing report.
+
+        Returns the updated report, or None if the report_id was not found.
+        The previous review status is accessible via ``report.previous_review_status``
+        (set as a transient attribute on the returned object).
+        """
         with self._lock:
             report = self._reports.get(report_id)
             if not report:
                 return None
-            report.review_status = new_status
+            report = copy(report)
+            report.apply_review(new_status)
+            self._reports[report_id] = report
             self._persist_unlocked()
             return report
 

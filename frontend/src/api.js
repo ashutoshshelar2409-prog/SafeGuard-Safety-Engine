@@ -5,7 +5,9 @@ const RAW_BASE =
 const API_BASE = RAW_BASE ? (RAW_BASE.endsWith("/api") ? RAW_BASE : `${RAW_BASE}/api`) : "/api";
 
 async function parseJsonResponse(res) {
-  const data = await res.json().catch(() => ({}));
+  const data = await res.json().catch(() => {
+    throw new Error(`Expected a JSON response from the SafeGuard API (HTTP ${res.status}). Check the backend URL.`);
+  });
   if (!res.ok) {
     const err = new Error(data.message || `Request failed (${res.status})`);
     err.status = res.status;

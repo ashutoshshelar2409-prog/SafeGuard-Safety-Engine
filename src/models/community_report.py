@@ -99,6 +99,14 @@ class CommunityReport:
     possible_duplicate_of: Optional[str] = None
     metadata: Dict[str, Any] = field(default_factory=dict)
 
+    verified_at: Optional[str] = None
+
+    def apply_review(self, status: ReviewStatus):
+        self.previous_review_status = self.review_status
+        if self.review_status != status:
+            self.verified_at = datetime.now(timezone.utc).isoformat() if status == ReviewStatus.VERIFIED else None
+        self.review_status = status
+
     @classmethod
     def generate_id(cls) -> str:
         """Generates a safe, readable unique report identifier."""
@@ -114,6 +122,7 @@ class CommunityReport:
             "latitude": float(self.latitude),
             "longitude": float(self.longitude),
             "incident_time": self.incident_time,
+            "verified_at": self.verified_at,
             "submission_timestamp": self.submission_timestamp,
             "review_status": self.review_status.value if isinstance(self.review_status, ReviewStatus) else str(self.review_status),
             "severity": int(self.severity),
@@ -140,6 +149,7 @@ class CommunityReport:
             "latitude": float(self.latitude),
             "longitude": float(self.longitude),
             "incident_time": self.incident_time,
+            "verified_at": self.verified_at,
             "submission_timestamp": self.submission_timestamp,
             "review_status": status_val,
             "is_verified": (status_val == ReviewStatus.VERIFIED.value),
@@ -178,6 +188,7 @@ class CommunityReport:
             incident_time=data.get("incident_time") or data.get("timestamp"),
             submission_timestamp=data.get("submission_timestamp") or data.get("timestamp") or datetime.now(timezone.utc).isoformat(),
             review_status=status,
+            verified_at=data.get("verified_at"),
             severity=int(data.get("severity", 1)),
             classification_result=classification_result,
             possible_duplicate_of=data.get("possible_duplicate_of"),

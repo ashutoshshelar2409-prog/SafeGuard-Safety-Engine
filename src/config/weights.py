@@ -12,6 +12,21 @@ FACTOR_WEIGHTS = {
     "community": 0.20          # 20%
 }
 
+# Night-travel weights emphasize street lighting and nearby open help spots.
+NIGHT_FACTOR_WEIGHTS = {
+    "lighting": 0.35,          # 35%
+    "crime": 0.20,             # 20%
+    "emergency_access": 0.20,  # 20%
+    "infrastructure": 0.10,    # 10%
+    "community": 0.15          # 15%
+}
+
+
+def get_weights(night_mode: bool = False) -> dict:
+    """Return a copy of active factor weights for day or night travel."""
+    return dict(NIGHT_FACTOR_WEIGHTS if night_mode else FACTOR_WEIGHTS)
+
+
 def validate_weights(weights: dict = None) -> bool:
     """
     Validates that all factor weights sum up to 1.0 (100%).
@@ -39,4 +54,5 @@ def validate_weights(weights: dict = None) -> bool:
     return True
 
 # Validate on import
-validate_weights()
+validate_weights(FACTOR_WEIGHTS)
+validate_weights(NIGHT_FACTOR_WEIGHTS)

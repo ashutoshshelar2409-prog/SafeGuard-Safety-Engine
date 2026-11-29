@@ -74,6 +74,7 @@ class RouteRequest:
     alternatives: bool = True
     profile: str = "driving"  # e.g., 'driving', 'walking', 'foot'
     max_alternatives: int = 3
+    night_mode: bool = False
 
     def __post_init__(self):
         self.origin = Coordinate.from_any(self.origin)
@@ -93,7 +94,8 @@ class RouteRequest:
             destination=Coordinate.from_any(dest_raw),
             alternatives=bool(data.get("alternatives", True)),
             profile=str(data.get("profile", "driving")),
-            max_alternatives=int(data.get("max_alternatives", 3))
+            max_alternatives=int(data.get("max_alternatives", 3)),
+            night_mode=bool(data.get("night_mode", False)),
         )
 
 
@@ -114,10 +116,11 @@ class EvaluatedRoute:
     duration_minutes: float = 0.0
     distance_km: float = 0.0
     rank_fastest: int = 0
-    rank_safest: int = 0
-    rank_balanced: int = 0
-    balanced_score: float = 0.0
+    rank_safest: Optional[int] = None
+    rank_balanced: Optional[int] = None
+    balanced_score: Optional[float] = None
     tags: List[str] = field(default_factory=list)
+    street_observation: Optional[Dict[str, Any]] = None
 
     def __post_init__(self):
         self.duration_minutes = float(self.route.duration_minutes)
@@ -125,7 +128,7 @@ class EvaluatedRoute:
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert evaluated route to clean JSON serializable dictionary for frontend."""
-        return {
+        result = {
             "route_id": self.route.route_id,
             "distance_km": self.distance_km,
             "duration_minutes": self.duration_minutes,
@@ -144,3 +147,6 @@ class EvaluatedRoute:
             "status": self.status,
             "message": self.message
         }
+        if self.street_observation is not None:
+            result["street_observation"] = self.street_observation
+        return result

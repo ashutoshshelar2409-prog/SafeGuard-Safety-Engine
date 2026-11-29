@@ -150,6 +150,7 @@ def clean_community_reports(reports: List[Dict[str, Any]]) -> List[Dict[str, Any
             "latitude": float(lat),
             "longitude": float(lng),
             "severity": severity,
+            "verified_at": report.get("verified_at"),
             "timestamp": str(report.get("timestamp", "")),
             "description": str(report.get("description", ""))
         }

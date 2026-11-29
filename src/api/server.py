@@ -39,7 +39,10 @@ from src.providers.routing_provider import RoutingError, RoutingConnectionError,
 from src.services.safety_engine import SafetyEngine
 from src.services.safety_engine_adapter import SafetyEngineAdapter, SafetyEngineIntegrationError
 from src.services.community_service import CommunityReportService
+from src.services.places_service import get_presets, search_places
 from src.processing.report_validation import ReportValidationError
+from src.storage.report_store import ReportStore
+from src.providers.routing_provider import RoutingProvider
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +52,9 @@ CALCULATE_PATHS = {"/routes/calculate", "/api/routes/calculate"}
 COMPARE_PATHS = {"/routes/compare", "/api/routes/compare"}
 REPORTS_PATHS = {"/reports", "/api/reports"}
 REPORTS_SUMMARY_PATHS = {"/reports/summary", "/api/reports/summary"}
+PLACES_SEARCH_PATHS = {"/places/search", "/api/places/search"}
+PLACES_PRESETS_PATHS = {"/places/presets", "/api/places/presets"}
+ADMIN_CHECK_PATHS = {"/admin/check", "/api/admin/check"}
 
 REPORT_ITEM_PATTERN = re.compile(r"^/(?:api/)?reports/([a-zA-Z0-9_\-]+)$")
 REPORT_REVIEW_PATTERN = re.compile(r"^/(?:api/)?reports/([a-zA-Z0-9_\-]+)/review$")
@@ -309,13 +315,43 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
             self._send_json_response(200, {"status": "success", "report": report})
             return
 
+        # 6.5 Places search & curated night-walk presets
+        if path in PLACES_SEARCH_PATHS:
+            query = params.get("q", "")
+            try:
+                limit = int(params["limit"]) if "limit" in params else 6
+            except (ValueError, TypeError):
+                limit = 6
+            limit = max(1, min(limit, 12))
+            allow_remote = params.get("remote", "1").strip().lower() not in {"0", "false", "no"}
+            places = search_places(query=query, limit=limit, allow_remote=allow_remote)
+            self._send_json_response(200, {"status": "success", "count": len(places), "places": places})
+            return
+
+        if path in PLACES_PRESETS_PATHS:
+            presets = get_presets()
+            self._send_json_response(200, {"status": "success", "count": len(presets), "presets": presets})
+            return
+
+        # 6.6 Admin key verification for the /admin portal
+        if path in ADMIN_CHECK_PATHS:
+            if not self._check_admin_key():
+                return
+            self._send_json_response(200, {"status": "success", "authorized": True})
+            return
+
         # 7. Static frontend demo files
         clean_path = path.lstrip("/")
-        if clean_path in {"", "index.html"}:
+        if clean_path in {"", "index.html", "admin"}:
             clean_path = "index.html"
 
-        target_file = os.path.abspath(os.path.join(WEB_DIR, clean_path))
-        if target_file.startswith(os.path.abspath(WEB_DIR)) and os.path.isfile(target_file):
+        web_root = os.path.abspath(WEB_DIR)
+        target_file = os.path.abspath(os.path.join(web_root, clean_path))
+        try:
+            inside_web = os.path.commonpath([web_root, target_file]) == web_root
+        except ValueError:
+            inside_web = False
+        if inside_web and os.path.isfile(target_file):
             self._serve_static_file(target_file)
             return
 
@@ -338,6 +374,14 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
             self._send_error_response(
                 405,
                 f"Method 'POST' not allowed for '{path}'. Use GET for report summary.",
+                extra_headers={"Allow": "GET, OPTIONS"}
+            )
+            return
+
+        if path in ADMIN_CHECK_PATHS:
+            self._send_error_response(
+                405,
+                f"Method 'POST' not allowed for '{path}'. Use GET to verify admin access.",
                 extra_headers={"Allow": "GET, OPTIONS"}
             )
             return
@@ -379,6 +423,9 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
                     return
                 if "alternatives" in body and not isinstance(body["alternatives"], bool):
                     self._send_error_response(400, "alternatives must be a boolean.")
+                    return
+                if "night_mode" in body and not isinstance(body["night_mode"], bool):
+                    self._send_error_response(400, "night_mode must be a boolean.")
                     return
                 result = service.calculate_routes(body, preferred_ranking=preferred_ranking)
                 self._send_json_response(200, result)
@@ -426,7 +473,15 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
                 if not isinstance(preferred_ranking, str) or preferred_ranking not in {"fastest", "safest", "balanced"}:
                     self._send_error_response(400, "preferred_ranking must be fastest, safest, or balanced.")
                     return
-                result = service.compare_custom_routes(routes_data, preferred_ranking=preferred_ranking)
+                if "night_mode" in body and not isinstance(body["night_mode"], bool):
+                    self._send_error_response(400, "night_mode must be a boolean.")
+                    return
+                night_mode = bool(body.get("night_mode", False))
+                result = (
+                    service.compare_custom_routes(routes_data, preferred_ranking=preferred_ranking, night_mode=True)
+                    if night_mode
+                    else service.compare_custom_routes(routes_data, preferred_ranking=preferred_ranking)
+                )
                 self._send_json_response(200, result)
             except (ValueError, TypeError) as exc:
                 self._send_error_response(400, str(exc))
@@ -477,14 +532,16 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
                 self._send_error_response(400, "Missing required 'status' field in review payload.")
                 return
             try:
-                updated = report_svc.update_review_status(report_id, str(new_status))
-                if not updated:
+                result = report_svc.update_review_status(report_id, str(new_status))
+                if not result:
                     self._send_error_response(404, f"Report '{report_id}' not found.")
                     return
+                updated, event = result
                 self._send_json_response(200, {
                     "status": "success",
                     "message": f"Report '{report_id}' review status updated to '{new_status}'.",
-                    "report": updated
+                    "report": updated,
+                    "verification_event": event.to_dict()
                 })
             except ReportValidationError as exc:
                 self._send_error_response(400, str(exc), errors=exc.errors)
@@ -518,14 +575,16 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
             return
 
         try:
-            updated = report_svc.update_review_status(report_id, str(new_status))
-            if not updated:
+            result = report_svc.update_review_status(report_id, str(new_status))
+            if not result:
                 self._send_error_response(404, f"Report '{report_id}' not found.")
                 return
+            updated, event = result
             self._send_json_response(200, {
                 "status": "success",
                 "message": f"Report '{report_id}' review status updated to '{new_status}'.",
-                "report": updated
+                "report": updated,
+                "verification_event": event.to_dict()
             })
         except ReportValidationError as exc:
             self._send_error_response(400, str(exc), errors=exc.errors)
@@ -646,33 +705,56 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
         logger.debug("%s - - [%s] %s", self.address_string(), self.log_date_time_string(), format % args)
 
 
+def _build_report_service(report_service: Optional[CommunityReportService] = None,
+                          report_store: Optional[ReportStore] = None) -> CommunityReportService:
+    """Build a CommunityReportService, optionally with a custom ReportStore backend."""
+    if report_service is not None:
+        return report_service
+    if report_store is not None:
+        return CommunityReportService(store=report_store)
+    # Default: in-memory ReportStore
+    return CommunityReportService()
+
+
 def create_server(
     host: str = "127.0.0.1",
     port: int = 8000,
     routing_service: Optional[RoutingService] = None,
-    report_service: Optional[CommunityReportService] = None
+    report_service: Optional[CommunityReportService] = None,
+    report_store: Optional[ReportStore] = None,
+    routing_provider: Optional[RoutingProvider] = None,
+    data_dir: str = "data/raw"
 ) -> DefaultHTTPServer:
     """Factory creating an instance of HTTPServer configured with SafeGuardRequestHandler.
 
-    Wires one shared CommunityReportService whose export_verified_reports_for_safety_engine
-    callable is injected into SafetyEngine so newly verified reports instantly affect safety
-    scores without any extra polling or reload step.
-    """
-    if report_service is None and routing_service is None:
-        # Build the shared service chain: report store -> engine -> adapter -> routing
-        report_service = CommunityReportService()
-        engine = SafetyEngine(
-            community_reports_provider=report_service.export_verified_reports_for_safety_engine
-        )
-        adapter = SafetyEngineAdapter(engine=engine)
-        routing_service = RoutingService(adapter=adapter)
-    else:
-        # Caller supplied at least one; fall back to independent defaults for the other
-        report_service = report_service or CommunityReportService()
-        routing_service = routing_service or RoutingService()
+    Supports dependency injection for report store backends (in-memory or PostgreSQL)
+    and routing providers (OSRM or Mock).
 
-    SafeGuardRequestHandler.routing_service = routing_service
-    SafeGuardRequestHandler.report_service = report_service
+    Environment variables:
+      SAFEGUARD_REPORT_STORE — "postgres" to use PostgresReportStore, otherwise in-memory
+      SAFEGUARD_DB_DSN       — PostgreSQL DSN (required if SAFEGUARD_REPORT_STORE=postgres)
+      SAFEGUARD_MOCK_ROUTING — "1" to use MockRoutingProvider instead of OSRM
+    """
+    report_svc = _build_report_service(report_service, report_store)
+
+    if routing_service is None:
+        # Wire the shared CommunityReportService into the safety engine chain so newly
+        # verified reports immediately affect route safety scores and observations.
+        engine = SafetyEngine(
+            data_dir=data_dir,
+            community_reports_provider=report_svc.export_verified_reports_for_safety_engine
+        )
+        adapter = SafetyEngineAdapter(engine=engine, data_dir=data_dir)
+        routing_svc = RoutingService(
+            provider=routing_provider,
+            adapter=adapter,
+            data_dir=data_dir
+        )
+    else:
+        routing_svc = routing_service
+
+    SafeGuardRequestHandler.routing_service = routing_svc
+    SafeGuardRequestHandler.report_service = report_svc
     DefaultHTTPServer.allow_reuse_address = True
     return DefaultHTTPServer((host, port), SafeGuardRequestHandler)
 
@@ -688,7 +770,38 @@ def run_server(host: str = "127.0.0.1", port: int = 8000):
             return False
     load_dotenv()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-    server = create_server(host=host, port=port)
+
+    # Resolve configuration from environment variables
+    report_store_cfg = os.environ.get("SAFEGUARD_REPORT_STORE", "memory").lower()
+    dsn = os.environ.get("SAFEGUARD_DB_DSN") or os.environ.get("SAFEGFUARD_DB_DSN")
+    routing_mock = os.environ.get("SAFEGUARD_MOCK_ROUTING", "").lower() in ("1", "true", "yes")
+
+    report_store: Optional[ReportStore] = None
+    if report_store_cfg == "postgres":
+        if not dsn:
+            raise ValueError("SAFEGUARD_DB_DSN must be set when SAFEGUARD_REPORT_STORE=postgres")
+        from src.storage.postgres_store import PostgresReportStore
+        report_store = PostgresReportStore(dsn=dsn)
+        logger.info("Using PostgresReportStore backend")
+    else:
+        logger.info("Using in-memory ReportStore backend")
+
+    # Choose routing provider
+    routing_provider: Optional[RoutingProvider] = None
+    if routing_mock:
+        from src.providers.mock_routing_provider import MockRoutingProvider
+        routing_provider = MockRoutingProvider()
+        logger.info("Using MockRoutingProvider (offline mode)")
+    else:
+        logger.info("Using OSRM routing provider (online mode)")
+
+    server = create_server(
+        host=host,
+        port=port,
+        report_store=report_store,
+        routing_provider=routing_provider,
+        data_dir="data/raw"
+    )
     print(f"==================================================", flush=True)
     print(f" SafeGuard Routing & Safety API Server (Members 2 & 4)", flush=True)
     print(f" Running on http://{host}:{port}", flush=True)

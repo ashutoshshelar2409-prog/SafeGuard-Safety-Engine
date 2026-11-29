@@ -11,10 +11,12 @@ export default function RouteMap({
   reports = [],
   origin = null,
   destination = null,
-  theme = "dark",
+  theme = "light",
   pickLocationMode = false,
   pickedLocation = null,
   onPickLocation,
+  onLocationDetected,
+  onRecenterOrigin,
 }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
@@ -39,6 +41,7 @@ export default function RouteMap({
       center: [12.974, 77.597],
       zoom: 14,
       zoomControl: false,
+      preferCanvas: true,
     });
 
     L.control.zoom({ position: "bottomright" }).addTo(map);
@@ -115,11 +118,15 @@ export default function RouteMap({
       const hasIssue = obsText.includes("broken") || obsText.includes("hazard") || obsText.includes("concern");
       const isSafest = (route.tags || []).includes("safest");
 
-      let strokeColor = "#7c8bb2";
+      let strokeColor = theme === "light" ? "#70757a" : "#7c8bb2";
       if (isSelected) {
-        strokeColor = hasIssue && !isSafest ? "#ff8b7b" : "#f7c266";
+        if (theme === "light") {
+          strokeColor = hasIssue && !isSafest ? "#d93025" : "#1a73e8";
+        } else {
+          strokeColor = hasIssue && !isSafest ? "#ff8b7b" : "#f7c266";
+        }
       } else if (isSafest) {
-        strokeColor = "#5de0b3";
+        strokeColor = theme === "light" ? "#188038" : "#5de0b3";
       }
 
       // Soft outer glow for the selected path
@@ -218,16 +225,22 @@ export default function RouteMap({
 
     if (bounds.length >= 2 && !pickLocationMode) {
       map.fitBounds(bounds, {
-        paddingTopLeft: [window.innerWidth > 760 ? 440 : 16, window.innerWidth > 760 ? 96 : 16],
-        paddingBottomRight: [30, window.innerWidth > 760 ? 30 : 16],
+        paddingTopLeft: [window.innerWidth > 760 ? 480 : 16, window.innerWidth > 760 ? 80 : 16],
+        paddingBottomRight: [40, window.innerWidth > 760 ? 40 : 16],
         maxZoom: 15,
       });
     }
-  }, [routes, selectedRouteId, reports, origin, destination, pickedLocation, pickLocationMode, onSelectRoute]);
+  }, [routes, selectedRouteId, reports, origin, destination, pickedLocation, pickLocationMode, onSelectRoute, theme]);
 
   return (
     <>
-      {mapReady && <UserLocation mapRef={mapRef} />}
+      {mapReady && (
+        <UserLocation
+          mapRef={mapRef}
+          onLocationDetected={onLocationDetected}
+          onRecenterOrigin={onRecenterOrigin}
+        />
+      )}
       <div ref={containerRef} className="map-canvas" data-map-theme={theme} aria-label="Interactive safety route map" />
       {tilesUnavailable && (
         <div className="map-tile-notice" role="status">

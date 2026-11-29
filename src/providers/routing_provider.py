@@ -81,7 +81,7 @@ class OSRMProvider(RoutingProvider):
     def __init__(
         self,
         base_url: Optional[str] = None,
-        timeout_seconds: float = 8.0,
+        timeout_seconds: float = 4.5,
         user_agent: str = "SafeGuard-Safety-Engine/1.0",
         supported_profiles: Optional[List[str]] = None
     ):

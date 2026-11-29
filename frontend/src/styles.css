@@ -1,32 +1,34 @@
 :root {
   color-scheme: dark light;
 
-  /* Twilight Night (default calm theme) + Daylight support */
-  --bg-light: #f4f6fb;
+  /* Google Maps Daylight (default) + Twilight Night support */
+  --gblue: #1a73e8;
+  --gblue-hover: #1557b0;
+  --bg-light: #eef2f6;
   --bg-dark: #0b1020;
 
-  --surface-light: rgba(255, 255, 255, 0.92);
-  --surface-dark: rgba(18, 25, 45, 0.88);
+  --surface-light: rgba(255, 255, 255, 0.96);
+  --surface-dark: rgba(18, 25, 45, 0.90);
 
   --surface-elevated-light: #ffffff;
   --surface-elevated-dark: #192340;
 
-  --border-light: rgba(25, 35, 64, 0.12);
+  --border-light: #dadce0;
   --border-dark: rgba(167, 187, 236, 0.16);
 
-  --text-light: #12182b;
+  --text-light: #202124;
   --text-dark: #f2f5ff;
 
-  --muted-light: #52607d;
+  --muted-light: #5f6368;
   --muted-dark: #a6b4d4;
 
-  --amber-light: #b86e00;
+  --amber-light: #e37400;
   --amber-dark: #f7c266;
 
-  --mint-light: #0f7b5b;
+  --mint-light: #188038;
   --mint-dark: #5de0b3;
 
-  --coral-light: #c83e37;
+  --coral-light: #d93025;
   --coral-dark: #ff8b7b;
 
   --bg: var(--bg-dark);
@@ -296,17 +298,17 @@ button {
   border-color: var(--amber);
 }
 
-/* Main Floating Panel (Left on desktop, bottom sheet on mobile) */
+/* Main Floating Panel (Left beside rail on desktop, bottom sheet on mobile) */
 .companion-panel {
   position: fixed;
-  top: 84px;
-  left: 14px;
-  bottom: 14px;
-  width: min(410px, calc(100vw - 28px));
+  top: 14px;
+  left: 84px;
+  bottom: 92px;
+  width: min(392px, calc(100vw - 104px));
   z-index: 450;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   pointer-events: none;
 }
 
@@ -1120,6 +1122,365 @@ dialog::backdrop {
 .location-control { display: grid; justify-items: start; max-width: 160px; }
 .location-control [role="status"]:not(:empty) { background: var(--surface); color: var(--text); padding: 4px; }
 .review-fields { display: flex; gap: 8px; flex-wrap: wrap; }
-@media (min-width: 761px) {
-  .map-canvas .location-control { margin-left: 440px; }
+
+/* Google Maps-inspired Navigation Rail */
+.gmaps-rail {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 68px;
+  z-index: 520;
+  background: var(--surface-elevated);
+  border-right: 1px solid var(--border);
+  box-shadow: 0 2px 8px rgba(60, 64, 67, 0.18);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 12px 6px;
+  gap: 10px;
+}
+
+.rail-btn {
+  width: 42px;
+  height: 42px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.rail-btn:hover {
+  background: rgba(26, 115, 232, 0.08);
+  color: var(--text);
+}
+
+.rail-logo {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  padding: 4px;
+}
+
+.rail-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.rail-item {
+  width: 56px;
+  padding: 8px 4px;
+  border-radius: 12px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.rail-item:hover,
+.rail-item.active {
+  background: rgba(26, 115, 232, 0.12);
+  color: var(--gblue);
+}
+
+.rail-spacer {
+  flex: 1;
+}
+
+.rail-flyout {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.rail-flyout-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px 6px;
+  font-size: 0.85rem;
+}
+
+/* Google Maps Top-Right Floating Action Pills */
+.gmaps-top-actions {
+  position: fixed;
+  top: 14px;
+  right: 16px;
+  z-index: 500;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gmaps-top-actions .pill-btn {
+  box-shadow: 0 2px 6px rgba(60, 64, 67, 0.22);
+}
+
+.avatar-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 2px solid var(--surface-elevated);
+  background: var(--gblue);
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 0.9rem;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 2px 6px rgba(60, 64, 67, 0.28);
+}
+
+.avatar-btn:hover {
+  background: var(--gblue-hover);
+}
+
+/* Google Maps Top-Left Floating Search Pill */
+.gmaps-search-pill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px 5px 6px;
+  border-radius: 999px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  box-shadow: 0 2px 6px rgba(60, 64, 67, 0.24), 0 1px 2px rgba(60, 64, 67, 0.12);
+}
+
+.gmaps-search-input-wrap {
+  flex: 1;
+  min-width: 0;
+}
+
+.gmaps-search-pill .place-input-wrap {
+  border: 0;
+  background: transparent;
+  padding: 6px 8px;
+}
+
+.gmaps-directions-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--gblue);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, transform 0.12s ease;
+}
+
+.gmaps-directions-btn:hover {
+  background: var(--gblue-hover);
+  transform: scale(1.04);
+}
+
+.input-clear-btn {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 2px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+}
+
+.input-clear-btn:hover {
+  background: rgba(128, 128, 128, 0.14);
+  color: var(--text);
+}
+
+/* Directions Card Header & Swap */
+.directions-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.directions-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.gps-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--gblue);
+  background: rgba(26, 115, 232, 0.12);
+}
+
+.gps-dot-inline {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--gblue);
+}
+
+.directions-inputs-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.swap-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.swap-btn:hover {
+  color: var(--gblue);
+  border-color: var(--gblue);
+}
+
+/* Bottom-Left Layers Thumbnail Card */
+.gmaps-layers-card {
+  position: fixed;
+  bottom: 18px;
+  left: 84px;
+  z-index: 460;
+  width: 72px;
+  height: 72px;
+  padding: 4px;
+  border-radius: 12px;
+  border: 2px solid var(--surface-elevated);
+  background: var(--surface-elevated);
+  box-shadow: 0 2px 8px rgba(60, 64, 67, 0.3);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  transition: transform 0.14s ease;
+}
+
+.gmaps-layers-card:hover {
+  transform: translateY(-2px);
+}
+
+.gmaps-layers-card .layers-preview {
+  flex: 1;
+  width: 100%;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, #2b3a55, #141c2f);
+  color: #f7c266;
+}
+
+.gmaps-layers-card.night .layers-preview {
+  background: linear-gradient(135deg, #dce8f8, #b8d3f2);
+  color: #1a73e8;
+}
+
+.gmaps-layers-card .layers-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: var(--text);
+  padding-top: 2px;
+}
+
+/* Bottom-Right Floating Locate Me Control */
+.gmaps-locate-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.gmaps-locate-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 1px 4px rgba(60, 64, 67, 0.28);
+}
+
+.gmaps-locate-btn:hover,
+.gmaps-locate-btn.active {
+  color: var(--gblue);
+}
+
+.gmaps-locate-status:not(:empty) {
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--surface-elevated);
+  color: var(--text);
+  font-size: 0.74rem;
+  font-weight: 600;
+  box-shadow: 0 2px 6px rgba(60, 64, 67, 0.22);
+}
+
+/* Mobile Adjustments for Google Maps Shell */
+@media (max-width: 760px) {
+  .gmaps-rail {
+    position: fixed;
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    height: 58px;
+    flex-direction: row;
+    justify-content: space-around;
+    border-right: 0;
+    border-top: 1px solid var(--border);
+    padding: 4px 8px;
+    z-index: 540;
+  }
+
+  .rail-logo,
+  .rail-spacer {
+    display: none;
+  }
+
+  .gmaps-top-actions {
+    top: 10px;
+    right: 10px;
+  }
+
+  .gmaps-layers-card {
+    display: none;
+  }
+
+  .companion-panel {
+    padding-bottom: 68px !important;
+  }
 }

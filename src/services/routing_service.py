@@ -6,7 +6,9 @@ safety score analysis via Member 1's SafetyEngine, and multi-criteria route rank
 
 import logging
 import os
-from typing import Dict, Any, List, Optional, Union
+import threading
+import time
+from typing import Dict, Any, List, Optional, Tuple, Union
 
 from src.models.route import Route
 from src.models.route_request import Coordinate, RouteRequest, EvaluatedRoute
@@ -50,6 +52,38 @@ class RoutingService:
         )
         self.adapter = adapter or SafetyEngineAdapter(data_dir=data_dir)
         self.ranking_service = ranking_service or RouteRankingService()
+        self._route_cache_lock = threading.Lock()
+        self._route_cache: Dict[Tuple, Tuple[float, List[Route]]] = {}
+        self._route_cache_ttl = 120.0
+
+    def _get_routes_fast(self, provider: RoutingProvider, request: RouteRequest) -> List[Route]:
+        """Fetch routes from provider, caching live OSRM geometry for 2 minutes so
+        ranking/night-mode toggles and repeat queries return instantaneously."""
+        if not isinstance(provider, OSRMProvider):
+            return provider.get_routes(request)
+
+        key = (
+            provider.base_url,
+            round(request.origin.latitude, 5),
+            round(request.origin.longitude, 5),
+            round(request.destination.latitude, 5),
+            round(request.destination.longitude, 5),
+            request.profile,
+            bool(request.alternatives),
+        )
+        now = time.monotonic()
+        with self._route_cache_lock:
+            entry = self._route_cache.get(key)
+            if entry and (now - entry[0]) < self._route_cache_ttl:
+                return entry[1]
+
+        routes = provider.get_routes(request)
+        if routes:
+            with self._route_cache_lock:
+                if len(self._route_cache) > 128:
+                    self._route_cache.clear()
+                self._route_cache[key] = (now, routes)
+        return routes
 
     def calculate_routes(
         self,
@@ -74,10 +108,10 @@ class RoutingService:
         else:
             raise TypeError(f"Expected RouteRequest or dict, got {type(request_input)}")
 
-        # Step 2: Fetch real routes from provider
+        # Step 2: Fetch real routes from provider (with short-lived geometry cache)
         walking = request.profile in ("walking", "foot")
         provider = self.walking_provider if walking else self.provider
-        routes = provider.get_routes(request)
+        routes = self._get_routes_fast(provider, request)
         if not routes:
             raise ValueError("No routes returned by provider.")
 

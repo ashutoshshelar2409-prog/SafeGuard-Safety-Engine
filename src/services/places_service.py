@@ -7,12 +7,17 @@ need to enter raw latitude/longitude coordinates.
 
 import json
 import logging
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 logger = logging.getLogger(__name__)
+
+# Short-lived in-memory cache for remote Nominatim lookups so repeated typing is instant
+_NOMINATIM_CACHE: Dict[Tuple[str, int], Tuple[float, List[Dict[str, Any]]]] = {}
+_NOMINATIM_TTL_SECONDS = 300.0
 
 
 # Curated landmarks matching SafeGuard's covered Bengaluru, Pune, and Mumbai datasets.
@@ -254,7 +259,13 @@ def search_places(query: str, limit: int = 6, allow_remote: bool = True) -> List
     if len(local_matches) >= limit or not allow_remote:
         return local_matches[:limit]
 
+    cache_key = (q, limit)
+    cached = _NOMINATIM_CACHE.get(cache_key)
+    if cached and (time.monotonic() - cached[0]) < _NOMINATIM_TTL_SECONDS:
+        return (local_matches + cached[1])[:limit]
+
     # Best-effort Nominatim search when local matches are sparse
+    remote_matches: List[Dict[str, Any]] = []
     try:
         encoded = urllib.parse.quote(query.strip())
         url = f"https://nominatim.openstreetmap.org/search?q={encoded}&format=json&limit={max(1, limit - len(local_matches))}"
@@ -265,14 +276,14 @@ def search_places(query: str, limit: int = 6, allow_remote: bool = True) -> List
                 "Accept": "application/json",
             },
         )
-        with urllib.request.urlopen(req, timeout=2.5) as resp:
+        with urllib.request.urlopen(req, timeout=1.8) as resp:
             raw = json.loads(resp.read().decode("utf-8"))
         for item in raw:
             display_name = str(item.get("display_name", ""))
             parts = [p.strip() for p in display_name.split(",") if p.strip()]
             short_name = parts[0] if parts else display_name
             area = parts[1] if len(parts) > 1 else ""
-            local_matches.append({
+            remote_matches.append({
                 "id": f"osm_{item.get('place_id', short_name)}",
                 "name": short_name,
                 "area": area,
@@ -281,7 +292,10 @@ def search_places(query: str, limit: int = 6, allow_remote: bool = True) -> List
                 "longitude": float(item["lon"]),
                 "source": "osm_nominatim",
             })
+        if len(_NOMINATIM_CACHE) > 256:
+            _NOMINATIM_CACHE.clear()
+        _NOMINATIM_CACHE[cache_key] = (time.monotonic(), remote_matches)
     except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError) as exc:
         logger.debug("Nominatim lookup skipped or unavailable: %s", exc)
 
-    return local_matches[:limit]
+    return (local_matches + remote_matches)[:limit]

@@ -5,8 +5,8 @@ import { useDialogModal } from "../useDialogLightDismiss";
 const CATEGORIES = [
   { id: "poor_lighting", label: "Dark / Broken Light", icon: Lightbulb },
   { id: "road_hazard", label: "Broken Path / Pothole", icon: AlertOctagon },
-  { id: "harassment", label: "Feels Unsafe", icon: ShieldAlert },
-  { id: "other", label: "Other Issue", icon: MessageSquarePlus },
+  { id: "harassment", label: "Harassment", icon: ShieldAlert },
+  { id: "other", label: "General concern", icon: MessageSquarePlus },
 ];
 
 export default function ReportModal({
@@ -18,6 +18,7 @@ export default function ReportModal({
 }) {
   const dialogRef = useRef(null);
   const [category, setCategory] = useState("poor_lighting");
+  const [severity, setSeverity] = useState(2);
   const [description, setDescription] = useState("");
   const [noteInvalid, setNoteInvalid] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -51,7 +52,7 @@ export default function ReportModal({
     e.preventDefault();
     setServerError("");
 
-    if (!pickedLocation?.latitude || !pickedLocation?.longitude) {
+    if (!Number.isFinite(pickedLocation?.latitude) || !Number.isFinite(pickedLocation?.longitude)) {
       setServerError("Please pick a spot on the map first.");
       return;
     }
@@ -63,7 +64,7 @@ export default function ReportModal({
         description: description.trim(),
         latitude: pickedLocation.latitude,
         longitude: pickedLocation.longitude,
-        severity: category === "harassment" ? 4 : 2,
+        severity,
       });
       setDescription("");
       setNoteInvalid(false);
@@ -136,6 +137,9 @@ export default function ReportModal({
 
         <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <div className="field">
+            <label>Severity <select value={severity} onChange={e => setSeverity(Number(e.target.value))}>
+              {[1,2,3,4,5].map(n => <option key={n} value={n}>{n}{n === 1 ? " (low)" : n === 5 ? " (high)" : ""}</option>)}
+            </select></label>
             <label htmlFor="report-note">What did you notice?</label>
             <span id="report-note-hint" className="hint">
               Example: Broken streetlight near the hostel gate (at least 8 characters)

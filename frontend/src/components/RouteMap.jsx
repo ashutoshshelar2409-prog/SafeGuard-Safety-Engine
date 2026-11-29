@@ -1,15 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import L from "leaflet";
+import UserLocation from "./UserLocation";
 
-const STREET_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
-
-function popup(title, description) {
-  const content = document.createElement("div");
-  const heading = document.createElement("strong");
-  heading.textContent = title;
-  content.append(heading, document.createElement("br"), document.createTextNode(description));
-  return content;
-}
+import { STREET_TILES, popup } from "../mapPresentation";
 
 export default function RouteMap({
   routes = [],
@@ -25,6 +18,7 @@ export default function RouteMap({
 }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
+  const [mapReady, setMapReady] = useState(false);
   const tileLayerRef = useRef(null);
   const [tilesUnavailable, setTilesUnavailable] = useState(false);
   const routeLayerRef = useRef(null);
@@ -77,6 +71,7 @@ export default function RouteMap({
     });
 
     mapRef.current = map;
+    setMapReady(true);
     tileLayerRef.current = tiles;
     routeLayerRef.current = routeLayer;
     markerLayerRef.current = markerLayer;
@@ -223,8 +218,8 @@ export default function RouteMap({
 
     if (bounds.length >= 2 && !pickLocationMode) {
       map.fitBounds(bounds, {
-        paddingTopLeft: [window.innerWidth > 760 ? 440 : 28, 96],
-        paddingBottomRight: [30, window.innerWidth > 760 ? 30 : 280],
+        paddingTopLeft: [window.innerWidth > 760 ? 440 : 16, window.innerWidth > 760 ? 96 : 16],
+        paddingBottomRight: [30, window.innerWidth > 760 ? 30 : 16],
         maxZoom: 15,
       });
     }
@@ -232,6 +227,7 @@ export default function RouteMap({
 
   return (
     <>
+      {mapReady && <UserLocation mapRef={mapRef} />}
       <div ref={containerRef} className="map-canvas" data-map-theme={theme} aria-label="Interactive safety route map" />
       {tilesUnavailable && (
         <div className="map-tile-notice" role="status">

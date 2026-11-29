@@ -22,6 +22,23 @@ class TestReportStoreAndService(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
+    def test_failed_replacement_preserves_existing_snapshot(self):
+        from unittest.mock import patch
+        report = CommunityReport("rep_save", "Broken lamp", "poor_lighting", 1, 2)
+        self.store.add_report(report)
+        with patch("src.storage.report_store.os.replace", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                self.service.update_review_status(report.report_id, "verified")
+        for store in (self.store, ReportStore(self.persistence_path, seed_file=None)):
+            self.assertEqual(store.get_report(report.report_id).review_status, ReviewStatus.PENDING)
+
+    def test_moderator_corrections_reach_scoring(self):
+        report = CommunityReport("rep_fix", "Dark corner", "other", 1, 2)
+        self.store.add_report(report)
+        self.service.update_review_status(report.report_id, "verified", category="poor_lighting", severity=2)
+        row, = self.service.export_verified_reports_for_safety_engine()
+        self.assertEqual((row["report_type"], row["severity"]), ("poor_lighting", 2))
+
     def test_add_and_retrieve_report(self):
         report = CommunityReport(
             report_id="rep_test_01",

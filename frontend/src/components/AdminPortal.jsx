@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import logo from "../assets/logo.png";
 import L from "leaflet";
 import {
   ArrowLeft,
@@ -17,7 +18,7 @@ import {
 } from "lucide-react";
 import {
   checkAdminAccess,
-  fetchReports,
+  fetchModeratorReports,
   fetchReportSummary,
   reviewReport,
 } from "../api";
@@ -30,10 +31,7 @@ const STATUS_TABS = [
   { id: "all", label: "All" },
 ];
 
-const TILE_URLS = {
-  dark: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
-  light: "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
-};
+import { STREET_TILES, popup } from "../mapPresentation";
 
 function formatTime(isoString) {
   if (!isoString) return "Time unknown";
@@ -66,8 +64,8 @@ function AdminMapPreview({ reports, selectedReportId, onSelectReport, theme }) {
       zoomControl: false,
     });
     L.control.zoom({ position: "bottomright" }).addTo(map);
-    const tiles = L.tileLayer(TILE_URLS[theme] || TILE_URLS.dark, {
-      attribution: "&copy; OpenStreetMap &copy; CARTO",
+    const tiles = L.tileLayer(STREET_TILES, {
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
       maxZoom: 19,
     }).addTo(map);
     const layer = L.layerGroup().addTo(map);
@@ -83,7 +81,7 @@ function AdminMapPreview({ reports, selectedReportId, onSelectReport, theme }) {
 
   useEffect(() => {
     if (tileRef.current) {
-      tileRef.current.setUrl(TILE_URLS[theme] || TILE_URLS.dark);
+      tileRef.current.setUrl(STREET_TILES);
     }
   }, [theme]);
 
@@ -120,7 +118,7 @@ function AdminMapPreview({ reports, selectedReportId, onSelectReport, theme }) {
         fillOpacity: isSelected ? 1 : 0.85,
       })
         .bindPopup(
-          `<strong>${rep.category_label || rep.category}</strong><br/>${rep.description}`
+          popup(rep.category_label || rep.category, rep.description)
         )
         .addTo(layer);
 
@@ -139,7 +137,7 @@ function AdminMapPreview({ reports, selectedReportId, onSelectReport, theme }) {
   return (
     <div
       ref={containerRef}
-      className="admin-map-canvas"
+      className="admin-map-canvas" data-map-theme={theme}
       aria-label="Submitted report locations map"
     />
   );
@@ -173,12 +171,12 @@ export default function AdminPortal({
 
   const tabRefs = useRef({});
 
-  const loadPortalData = useCallback(async () => {
+  const loadPortalData = useCallback(async (key) => {
     setLoading(true);
     try {
       const [repRes, sumRes] = await Promise.all([
-        fetchReports("all"),
-        fetchReportSummary(),
+        fetchModeratorReports(key),
+        fetchReportSummary(key),
       ]);
       const list = repRes.reports || [];
       setReports(list);
@@ -202,7 +200,7 @@ export default function AdminPortal({
         if (!mounted) return;
         setAuthorized(true);
         setDevModeOpen(!adminKey);
-        await loadPortalData();
+        await loadPortalData(adminKey);
       } catch (err) {
         if (!mounted) return;
         setAuthorized(false);
@@ -227,7 +225,7 @@ export default function AdminPortal({
       setDevModeOpen(!candidate);
       setAuthorized(true);
       setKeyInput("");
-      await loadPortalData();
+      await loadPortalData(candidate);
     } catch (err) {
       setAuthError(
         err.message || "Invalid admin key. Please check SAFEGUARD_ADMIN_KEY."
@@ -242,11 +240,14 @@ export default function AdminPortal({
     setLastEvent(null);
   };
 
+  const [corrections, setCorrections] = useState({});
+  const changeField = (id, field, value) => setCorrections(old => ({ ...old, [id]: { ...old[id], [field]: value } }));
+
   const handleReviewAction = async (reportId, status) => {
     setActionError("");
     setBusyId(reportId);
     try {
-      const res = await reviewReport({ reportId, status, adminKey });
+      const res = await reviewReport({ reportId, status, adminKey, ...(status === "verified" ? corrections[reportId] : {}) });
       if (res.verification_event) {
         setLastEvent(res.verification_event);
         sessionStorage.setItem(
@@ -257,7 +258,7 @@ export default function AdminPortal({
           onVerificationEvent(res.verification_event);
         }
       }
-      await loadPortalData();
+      await loadPortalData(adminKey);
     } catch (err) {
       if (err.status === 401 || err.status === 503) {
         setAuthorized(false);
@@ -325,6 +326,7 @@ export default function AdminPortal({
       <header className="top-bar admin-header">
         <div className="brand">
           <div className="brand-mark" aria-hidden="true">
+            <img src={logo} alt="SafeGuard logo" style={{height:18, marginRight:4}} />
             <ShieldCheck size={18} />
           </div>
           <div>
@@ -526,7 +528,7 @@ export default function AdminPortal({
                     type="button"
                     className="icon-btn"
                     aria-label="Refresh reports"
-                    onClick={loadPortalData}
+                    onClick={() => loadPortalData(adminKey)}
                   >
                     <RefreshCw size={15} className={loading ? "spin" : ""} />
                   </button>
@@ -579,6 +581,17 @@ export default function AdminPortal({
                             {rep.report_id} · Severity {rep.severity}/5
                           </span>
 
+                          {rep.review_status !== "verified" && <div className="review-fields">
+                            <label>Category <select value={corrections[rep.report_id]?.category ?? rep.category}
+                              onChange={e => changeField(rep.report_id, "category", e.target.value)}>
+                              {["poor_lighting", "road_hazard", "harassment", "suspicious_activity", "infrastructure_problem", "other"].map(c =>
+                                <option key={c} value={c}>{c.replaceAll("_", " ")}</option>)}
+                            </select></label>
+                            <label>Severity <select value={corrections[rep.report_id]?.severity ?? rep.severity}
+                              onChange={e => changeField(rep.report_id, "severity", Number(e.target.value))}>
+                              {[1,2,3,4,5].map(n => <option key={n}>{n}</option>)}
+                            </select></label>
+                          </div>}
                           <div className="mod-item-actions" onClick={(e) => e.stopPropagation()}>
                             {rep.review_status !== "verified" && (
                               <button

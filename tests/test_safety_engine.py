@@ -55,6 +55,9 @@ class TestSafetyEngine(unittest.TestCase):
         engine = SafetyEngine(data_dir="data/raw")
         engine.load_data()
 
+        engine.community_reports = [{"report_id": "verified-fixture", "severity": 1,
+                                     "latitude": 12.9716, "longitude": 77.5946}]
+
         result = engine.analyze_route("examples/sample_route.json")
         self.assertEqual(result["data_quality"], "sufficient_data")
         self.assertIn("data_availability", result)

@@ -250,7 +250,10 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
 
         # 3. Community report summary
         # Bug 1 fix: wrap float parsing so invalid query params return 400
-        if path in REPORTS_SUMMARY_PATHS:
+        moderator_summary = path == "/api/admin/reports/summary"
+        if path in REPORTS_SUMMARY_PATHS or moderator_summary:
+            if moderator_summary and not self._check_admin_key():
+                return
             try:
                 lat = float(params["lat"]) if "lat" in params else None
                 lon = float(params["lon"]) if "lon" in params else None
@@ -258,13 +261,17 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
             except (ValueError, TypeError) as exc:
                 self._send_error_response(400, f"Invalid query parameter value: {exc}")
                 return
-            summary = report_svc.get_summary(lat=lat, lon=lon, radius_km=radius_km)
+            summarize = report_svc.get_summary if moderator_summary else report_svc.get_public_summary
+            summary = summarize(lat=lat, lon=lon, radius_km=radius_km)
             self._send_json_response(200, {"status": "success", "summary": summary})
             return
 
         # 4. Community reports list
         # Bug 1 fix: wrap float parsing so invalid query params return 400
-        if path in REPORTS_PATHS:
+        moderator_queue = path == "/api/admin/reports"
+        if moderator_queue or path in REPORTS_PATHS:
+            if moderator_queue and not self._check_admin_key():
+                return
             status = params.get("status")
             category = params.get("category")
             try:
@@ -278,7 +285,7 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
             since_iso = params.get("since")
 
             reports = report_svc.get_public_reports(
-                status=status,
+                status=status if moderator_queue else "verified",
                 category=category,
                 lat=lat,
                 lon=lon,
@@ -286,6 +293,8 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
                 time_window=time_window,
                 since_iso=since_iso
             )
+            if not moderator_queue and status not in (None, "all", "verified"):
+                reports = []
             self._send_json_response(200, {
                 "status": "success",
                 "count": len(reports),
@@ -309,7 +318,7 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
         if item_match:
             report_id = item_match.group(1)
             report = report_svc.get_report(report_id)
-            if not report:
+            if not report or report["review_status"] != "verified":
                 self._send_error_response(404, f"Report '{report_id}' not found.")
                 return
             self._send_json_response(200, {"status": "success", "report": report})
@@ -532,7 +541,7 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
                 self._send_error_response(400, "Missing required 'status' field in review payload.")
                 return
             try:
-                result = report_svc.update_review_status(report_id, str(new_status))
+                result = report_svc.update_review_status(report_id, str(new_status), category=body.get("category"), severity=body.get("severity"))
                 if not result:
                     self._send_error_response(404, f"Report '{report_id}' not found.")
                     return
@@ -575,7 +584,7 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
             return
 
         try:
-            result = report_svc.update_review_status(report_id, str(new_status))
+            result = report_svc.update_review_status(report_id, str(new_status), category=body.get("category"), severity=body.get("severity"))
             if not result:
                 self._send_error_response(404, f"Report '{report_id}' not found.")
                 return

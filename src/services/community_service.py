@@ -149,8 +149,12 @@ class CommunityReportService:
         """Calculates aggregate counts, categories, and review statuses."""
         return self.store.get_summary(lat=lat, lon=lon, radius_km=radius_km)
 
+    def get_public_summary(self, **area):
+        reports = self.store.list_reports(status=ReviewStatus.VERIFIED.value)
+        return ReportAggregator.generate_summary(reports, **area)
+
     def update_review_status(
-        self, report_id: str, new_status_str: str
+        self, report_id: str, new_status_str: str, *, category=None, severity=None
     ) -> Optional[Tuple[Dict[str, Any], VerificationEvent]]:
         """
         Updates review status (e.g., 'verified', 'rejected', 'duplicate').
@@ -165,7 +169,11 @@ class CommunityReportService:
             valid = sorted([s.value for s in ReviewStatus])
             raise ReportValidationError([f"Invalid review status: '{new_status_str}'. Must be one of {valid}."])
 
-        updated = self.store.update_review_status(report_id, status_enum)
+        if category is not None and category not in [c.value for c in IncidentCategory]:
+            raise ReportValidationError(["Invalid incident category."])
+        if severity is not None and (type(severity) is not int or not 1 <= severity <= 5):
+            raise ReportValidationError(["Severity must be an integer from 1 to 5."])
+        updated = self.store.update_review_status(report_id, status_enum, category=category, severity=severity)
         if updated is None:
             return None
 
@@ -181,16 +189,4 @@ class CommunityReportService:
         Returns only human-verified reports in the schema expected by SafetyEngine.
         """
         verified_reports = self.store.list_reports(status=ReviewStatus.VERIFIED.value)
-        return [
-            {
-                "report_id": r.report_id,
-                "report_type": r.category,
-                "latitude": r.latitude,
-                "longitude": r.longitude,
-                "severity": r.severity,
-                "verified_at": r.verified_at,
-                "timestamp": r.incident_time or r.submission_timestamp,
-                "description": r.description,
-            }
-            for r in verified_reports
-        ]
+        return [report.to_safety_record() for report in verified_reports]

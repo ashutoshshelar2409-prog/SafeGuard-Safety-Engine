@@ -102,7 +102,7 @@ class TestReportAPI(unittest.TestCase):
 
     def test_list_reports_get_200(self):
         # Seed 1 report
-        self.service.submit_report({
+        report, _ = self.service.submit_report({
             "description": "Open manhole on pedestrian path",
             "category": "infrastructure_problem",
             "latitude": 12.9716,
@@ -115,8 +115,24 @@ class TestReportAPI(unittest.TestCase):
         handler.send_response.assert_called_with(200)
         res = json.loads(handler.wfile.getvalue().decode("utf-8"))
         self.assertEqual(res["status"], "success")
+        self.assertEqual(res["reports"], [])
+        queue = self._create_handler("GET", "/api/admin/reports")
+        queue.do_GET()
+        self.assertEqual(json.loads(queue.wfile.getvalue())["count"], 1)
+        self.service.update_review_status(report.report_id, "verified")
+        handler = self._create_handler("GET", "/api/reports")
+        handler.do_GET()
+        res = json.loads(handler.wfile.getvalue())
         self.assertEqual(res["count"], 1)
         self.assertEqual(res["reports"][0]["category"], IncidentCategory.INFRASTRUCTURE_PROBLEM.value)
+
+    def test_moderator_queue_requires_key(self):
+        from unittest.mock import patch
+        with patch.dict(os.environ, {"SAFEGUARD_ADMIN_KEY": "test-key", "SAFEGUARD_ALLOW_INSECURE_ADMIN": "0"}):
+            for headers, expected in [({}, 401), ({"X-Admin-Key": "test-key"}, 200)]:
+                queue = self._create_handler("GET", "/api/admin/reports", headers=headers)
+                queue.do_GET()
+                queue.send_response.assert_called_with(expected)
 
     def test_reports_summary_get_200(self):
         self.service.submit_report({
@@ -133,8 +149,11 @@ class TestReportAPI(unittest.TestCase):
         res = json.loads(handler.wfile.getvalue().decode("utf-8"))
         self.assertEqual(res["status"], "success")
         summary = res["summary"]
-        self.assertEqual(summary["total_reports"], 1)
-        self.assertEqual(summary["verification_summary"]["unverified_count"], 1)
+        self.assertEqual(summary["total_reports"], 0)
+        self.assertEqual(summary["verification_summary"]["unverified_count"], 0)
+        private = self._create_handler("GET", "/api/admin/reports/summary")
+        private.do_GET()
+        self.assertEqual(json.loads(private.wfile.getvalue())["summary"]["total_reports"], 1)
         self.assertIn("disclaimer", summary)
 
     def test_single_report_get_200_and_404(self):
@@ -145,6 +164,12 @@ class TestReportAPI(unittest.TestCase):
             "longitude": 77.5946
         })
 
+        for status in ("pending", "rejected"):
+            self.service.update_review_status(rep.report_id, status)
+            hidden = self._create_handler("GET", f"/api/reports/{rep.report_id}")
+            hidden.do_GET()
+            hidden.send_response.assert_called_with(404)
+        self.service.update_review_status(rep.report_id, "verified")
         # Exists
         handler = self._create_handler("GET", f"/api/reports/{rep.report_id}")
         handler.do_GET()

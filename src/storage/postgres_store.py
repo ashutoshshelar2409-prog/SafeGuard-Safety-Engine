@@ -119,15 +119,19 @@ class PostgresReportStore(ReportStore):
             reports = [self._decode(row) for row in cur.fetchall()]
         return ReportAggregator.filter_reports(reports, time_window=time_window, since_iso=since_iso)
 
-    def update_review_status(self, report_id, new_status: ReviewStatus):
+    def update_review_status(self, report_id, new_status: ReviewStatus, *, category=None, severity=None):
         with self._cursor() as cur:
             cur.execute(f"SELECT {_COLUMNS} FROM reports WHERE report_id = %s FOR UPDATE", (report_id,))
             report = self._decode(cur.fetchone())
             if report is None:
                 return None
+            if category is not None:
+                report.category = category
+            if severity is not None:
+                report.severity = severity
             report.apply_review(new_status)
-            cur.execute("UPDATE reports SET review_status = %s, verified_at = %s WHERE report_id = %s",
-                        (new_status.value, report.verified_at, report_id))
+            cur.execute("UPDATE reports SET review_status = %s, verified_at = %s, category = %s, severity = %s WHERE report_id = %s",
+                        (new_status.value, report.verified_at, report.category, report.severity, report_id))
             return report
 
     def get_summary(self, lat=None, lon=None, radius_km=None):

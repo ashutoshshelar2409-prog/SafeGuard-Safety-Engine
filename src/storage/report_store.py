@@ -19,6 +19,7 @@ Privacy Safeguards:
 """
 
 from copy import copy
+import tempfile
 import json
 import logging
 import os
@@ -79,28 +80,30 @@ class ReportStore:
                     if isinstance(data, list):
                         for item in data:
                             if isinstance(item, dict):
-                                report = CommunityReport.from_dict(item)
-                                # Mark seed data as verified for baseline visualization if not specified
-                                if "review_status" not in item:
-                                    report.review_status = ReviewStatus.VERIFIED
+                                report = CommunityReport.from_seed(item)
                                 self._reports[report.report_id] = report
                         logger.info("Loaded %d seed reports from %s", len(self._reports), self.seed_file)
                 except Exception as exc:
                     logger.warning("Failed to load seed reports '%s': %s", self.seed_file, exc)
 
-    def _persist_unlocked(self):
-        """Writes current reports to persistence file if configured. Must be called with lock held."""
-        if not self.persistence_file:
-            return
-        try:
-            parent_dir = os.path.dirname(self.persistence_file)
-            if parent_dir and not os.path.exists(parent_dir):
-                os.makedirs(parent_dir, exist_ok=True)
-            serializable = [r.to_dict() for r in self._reports.values()]
-            with open(self.persistence_file, "w", encoding="utf-8") as f:
-                json.dump(serializable, f, indent=2)
-        except Exception as exc:
-            logger.error("Failed to persist reports to '%s': %s", self.persistence_file, exc)
+    def _commit_unlocked(self, reports):
+        """Publish a new snapshot only after its on-disk replacement succeeds."""
+        if self.persistence_file:
+            directory = os.path.dirname(os.path.abspath(self.persistence_file))
+            os.makedirs(directory, exist_ok=True)
+            temporary = None
+            try:
+                with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory,
+                                                 delete=False) as out:
+                    temporary = out.name
+                    json.dump([r.to_dict() for r in reports.values()], out, indent=2)
+                    out.flush()
+                    os.fsync(out.fileno())
+                os.replace(temporary, self.persistence_file)
+            finally:
+                if temporary and os.path.exists(temporary):
+                    os.unlink(temporary)
+        self._reports = reports
 
     def add_report(self, report: CommunityReport) -> CommunityReport:
         """Adds a new community report to the store and persists if enabled.
@@ -111,8 +114,7 @@ class ReportStore:
         with self._lock:
             if report.report_id in self._reports:
                 raise DuplicateReportIdError(report.report_id)
-            self._reports[report.report_id] = report
-            self._persist_unlocked()
+            self._commit_unlocked({**self._reports, report.report_id: report})
             return report
 
     def get_report(self, report_id: str) -> Optional[CommunityReport]:
@@ -166,7 +168,7 @@ class ReportStore:
         )
         return [r.to_public_dict() for r in reports]
 
-    def update_review_status(self, report_id: str, new_status: ReviewStatus) -> Optional[CommunityReport]:
+    def update_review_status(self, report_id: str, new_status: ReviewStatus, *, category=None, severity=None) -> Optional[CommunityReport]:
         """Updates the review status of an existing report.
 
         Returns the updated report, or None if the report_id was not found.
@@ -178,9 +180,12 @@ class ReportStore:
             if not report:
                 return None
             report = copy(report)
+            if category is not None:
+                report.category = category
+            if severity is not None:
+                report.severity = severity
             report.apply_review(new_status)
-            self._reports[report_id] = report
-            self._persist_unlocked()
+            self._commit_unlocked({**self._reports, report_id: report})
             return report
 
     def get_summary(
@@ -202,5 +207,4 @@ class ReportStore:
     def clear(self):
         """Clears all stored reports (primarily for unit tests)."""
         with self._lock:
-            self._reports.clear()
-            self._persist_unlocked()
+            self._commit_unlocked({})

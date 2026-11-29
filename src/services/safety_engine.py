@@ -24,7 +24,8 @@ from src.processing.validation import (
     validate_infrastructure_data,
     validate_community_reports
 )
-from src.processing.cleaning import clean_dataset, clean_community_reports
+from src.processing.cleaning import clean_dataset
+from src.models.community_report import CommunityReport, ReviewStatus
 from src.processing.route_processing import (
     filter_data_near_route,
     filter_reports_near_route,
@@ -147,7 +148,11 @@ class SafetyEngine:
             with open(community_path, "r", encoding="utf-8") as f:
                 reports = json.load(f)
             validate_community_reports(reports)
-            self.community_reports = clean_community_reports(reports)
+            records = {row["report_id"]: CommunityReport.from_seed(row) for row in reports}
+            self.community_reports = [
+                report.to_safety_record() for report in records.values()
+                if report.review_status == ReviewStatus.VERIFIED
+            ]
 
     def analyze_route(
         self,

@@ -1,110 +1,32 @@
 [
   {
-    "report_id": "rep_001",
-    "report_type": "streetlight_failure",
-    "latitude": 12.9720,
-    "longitude": 77.5950,
+    "report_id": "r1",
+    "latitude": 12.9716,
+    "longitude": 77.5946,
+    "category": "poor_lighting",
+    "description": "Street lights flickering near main road.",
     "severity": 2,
-    "timestamp": "2026-10-01T20:30:00Z",
-    "description": "Broken street lamp near bus stand"
+    "review_status": "pending",
+    "timestamp": "2026-11-20T08:00:00Z"
   },
   {
-    "report_id": "rep_002",
-    "report_type": "harassment",
-    "latitude": 12.9752,
-    "longitude": 77.5982,
-    "severity": 4,
-    "timestamp": "2026-10-03T22:15:00Z",
-    "description": "Catcalling reported near park entrance"
-  },
-  {
-    "report_id": "rep_003",
-    "report_type": "suspicious_activity",
-    "latitude": 12.9785,
-    "longitude": 77.6012,
+    "report_id": "r2",
+    "latitude": 19.0760,
+    "longitude": 72.8777,
+    "category": "crime",
+    "description": "Pickpocket incident at market.",
     "severity": 3,
-    "timestamp": "2026-10-05T21:00:00Z",
-    "description": "Loitering near poorly lit alley"
+    "review_status": "verified",
+    "timestamp": "2026-11-18T14:30:00Z"
   },
   {
-    "report_id": "rep_004",
-    "report_type": "unsafe_road",
-    "latitude": 12.9822,
-    "longitude": 77.6052,
-    "severity": 1,
-    "timestamp": "2026-10-06T18:45:00Z",
-    "description": "Deep pothole on sidewalk"
-  },
-  {
-    "report_id": "rep_pune_001",
-    "report_type": "streetlight_failure",
-    "latitude": 18.5362,
-    "longitude": 73.8938,
-    "severity": 3,
-    "timestamp": "2026-10-10T21:00:00Z",
-    "description": "Multiple street lamps out near Koregaon Park main road"
-  },
-  {
-    "report_id": "rep_pune_002",
-    "report_type": "harassment",
-    "latitude": 18.5195,
-    "longitude": 73.8553,
-    "severity": 4,
-    "timestamp": "2026-10-11T22:30:00Z",
-    "description": "Verbal harassment reported near Camp bus stop at night"
-  },
-  {
-    "report_id": "rep_pune_003",
-    "report_type": "unsafe_road",
-    "latitude": 18.5089,
-    "longitude": 73.9259,
+    "report_id": "r3",
+    "latitude": 28.7041,
+    "longitude": 77.1025,
+    "category": "infrastructure_problem",
+    "description": "Broken road curb causing traffic.",
     "severity": 2,
-    "timestamp": "2026-10-12T19:15:00Z",
-    "description": "Large pothole on Hadapsar main road causing accidents"
-  },
-  {
-    "report_id": "rep_pune_004",
-    "report_type": "suspicious_activity",
-    "latitude": 18.5074,
-    "longitude": 73.8077,
-    "severity": 3,
-    "timestamp": "2026-10-13T23:00:00Z",
-    "description": "Suspicious individuals loitering near Kothrud bus depot"
-  },
-  {
-    "report_id": "rep_mum_001",
-    "report_type": "harassment",
-    "latitude": 19.0376,
-    "longitude": 72.8563,
-    "severity": 4,
-    "timestamp": "2026-10-14T21:45:00Z",
-    "description": "Harassment reported near Dharavi slum boundary at night"
-  },
-  {
-    "report_id": "rep_mum_002",
-    "report_type": "streetlight_failure",
-    "latitude": 19.0728,
-    "longitude": 72.8826,
-    "severity": 3,
-    "timestamp": "2026-10-14T20:00:00Z",
-    "description": "Entire stretch of street lamps non-functional near Kurla station"
-  },
-  {
-    "report_id": "rep_mum_003",
-    "report_type": "suspicious_activity",
-    "latitude": 19.1136,
-    "longitude": 72.8697,
-    "severity": 2,
-    "timestamp": "2026-10-15T22:30:00Z",
-    "description": "Suspicious gathering near Andheri subway underpass after midnight"
-  },
-  {
-    "report_id": "rep_mum_004",
-    "report_type": "unsafe_road",
-    "latitude": 19.0178,
-    "longitude": 72.8478,
-    "severity": 3,
-    "timestamp": "2026-10-15T17:00:00Z",
-    "description": "Broken footpath and open manhole near Dadar station"
+    "review_status": "pending",
+    "timestamp": "2026-11-19T10:15:00Z"
   }
 ]

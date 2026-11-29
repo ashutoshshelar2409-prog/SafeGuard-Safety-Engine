@@ -147,7 +147,7 @@ safeguard-safety-engine/
 │       ├── report_store.py           # Thread-safe in-memory + JSON persistence store
 │       └── postgres_store.py         # PostgreSQL + PostGIS persistence backend
 │
-├── tests/                            # 19 unit & integration test modules
+├── tests/                            # 20 unit & integration test modules
 └── examples/
     ├── sample_route.json
     └── run_member2_demo.py
@@ -373,7 +373,7 @@ curl -X PATCH http://127.0.0.1:8000/api/reports/{id}/review \
 .venv\Scripts\python.exe -m pytest -v
 ```
 
-Latest verified run: **166 passed, 1 skipped** across the 19 test modules in `tests/`.
+Latest verified run: **171 passed, 1 skipped** across the 20 test modules in `tests/`.
 
 The skipped PostgreSQL lifecycle test (`tests/test_postgres_store.py`) runs when `SAFEGUARD_TEST_POSTGIS_DSN` points to a test database with PostGIS enabled and permission to create a temporary schema.
 

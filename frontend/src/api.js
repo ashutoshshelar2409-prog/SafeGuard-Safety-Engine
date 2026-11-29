@@ -64,8 +64,16 @@ export async function fetchReports(status = "all") {
   return parseJsonResponse(res);
 }
 
-export async function fetchReportSummary() {
-  const res = await fetch(`${API_BASE}/reports/summary`);
+export async function fetchModeratorReports(key) {
+  const res = await fetch(`${API_BASE}/admin/reports`, {
+    headers: key ? { "X-Admin-Key": key } : {},
+    cache: "no-store",
+  });
+  return parseJsonResponse(res);
+}
+
+export async function fetchReportSummary(key) {
+  const res = await fetch(`${API_BASE}/admin/reports/summary`, { headers: key ? { "X-Admin-Key": key } : {}, cache: "no-store" });
   return parseJsonResponse(res);
 }
 
@@ -93,7 +101,7 @@ export async function submitReport({ category, description, latitude, longitude,
   return parseJsonResponse(res);
 }
 
-export async function reviewReport({ reportId, status, adminKey = "" }) {
+export async function reviewReport({ reportId, status, category, severity, adminKey = "" }) {
   const headers = { "Content-Type": "application/json" };
   if (adminKey.trim()) {
     headers["X-Admin-Key"] = adminKey.trim();
@@ -101,7 +109,7 @@ export async function reviewReport({ reportId, status, adminKey = "" }) {
   const res = await fetch(`${API_BASE}/reports/${encodeURIComponent(reportId)}/review`, {
     method: "PATCH",
     headers,
-    body: JSON.stringify({ status }),
+    body: JSON.stringify({ status, category, severity }),
   });
   return parseJsonResponse(res);
 }

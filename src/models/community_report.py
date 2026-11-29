@@ -165,6 +165,20 @@ class CommunityReport:
         }
 
     @classmethod
+    def from_seed(cls, data):
+        # Older curated seed files predate the moderation status field.
+        return cls.from_dict({"review_status": ReviewStatus.VERIFIED.value, **data})
+
+    def to_safety_record(self):
+        return {
+            "report_id": self.report_id, "report_type": self.category,
+            "latitude": self.latitude, "longitude": self.longitude,
+            "severity": self.severity, "verified_at": self.verified_at,
+            "timestamp": self.incident_time or self.submission_timestamp,
+            "description": self.description,
+        }
+
+    @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "CommunityReport":
         """Instantiates a CommunityReport from a dictionary."""
         report_id = data.get("report_id") or cls.generate_id()

@@ -1,30 +1,5 @@
 area,latitude,longitude,crime_type,crime_count
-Downtown,12.9716,77.5946,theft,12
-Downtown,12.9720,77.5950,assault,4
-Central Park,12.9750,77.5980,harassment,8
-Market Street,12.9780,77.6010,theft,15
-Suburbs,12.9820,77.6050,vandalism,2
-Tech Corridor,12.9850,77.6100,theft,5
-University,12.9700,77.5900,burglary,3
-Koregaon Park,18.5362,73.8938,theft,11
-Koregaon Park,18.5365,73.8942,harassment,6
-Camp,18.5195,73.8553,assault,5
-Shivajinagar,18.5308,73.8474,theft,9
-Kothrud,18.5074,73.8077,vandalism,3
-Viman Nagar,18.5679,73.9143,theft,7
-Hadapsar,18.5089,73.9259,burglary,4
-FC Road,18.5236,73.8401,harassment,5
-Aundh,18.5590,73.8077,vandalism,2
-Pune Station,18.5290,73.8741,theft,13
-Colaba,18.9067,72.8147,theft,14
-Colaba,18.9070,72.8150,harassment,7
-Dadar,19.0178,72.8478,assault,6
-Bandra,19.0596,72.8295,theft,10
-Andheri,19.1136,72.8697,burglary,8
-Dharavi,19.0376,72.8563,vandalism,5
-Kurla,19.0728,72.8826,theft,16
-Worli,19.0176,72.8177,harassment,4
-Lower Parel,18.9976,72.8328,theft,9
-Juhu,19.0948,72.8258,theft,6
-Borivali,19.2307,72.8567,vandalism,3
-Malad,19.1872,72.8490,burglary,5
+Bengaluru,12.9716,77.5946,theft,12
+Bengaluru,12.9750,77.5980,assault,3
+Mumbai,19.0760,72.8777,burglary,5
+Delhi,28.7041,77.1025,robbery,7

@@ -163,7 +163,7 @@ body,
   z-index: 1;
 }
 
-.map-canvas[data-map-theme="dark"] .leaflet-tile-pane {
+[data-map-theme="dark"] .leaflet-tile-pane {
   filter: invert(1) hue-rotate(180deg) brightness(.88) saturate(.65);
 }
 
@@ -1090,4 +1090,36 @@ dialog::backdrop {
   .admin-split {
     grid-template-columns: 1fr;
   }
+}
+
+@media (max-width: 760px) {
+  .app-shell {
+    display: grid;
+    grid-template-rows: auto minmax(150px, 40dvh) minmax(0, 1fr);
+    overflow-y: auto;
+  }
+  .app-shell .top-bar { position: relative; inset: auto; grid-row: 1; flex-wrap: wrap; }
+  .map-canvas { position: relative; inset: auto; grid-row: 2; }
+  .companion-panel {
+    position: relative;
+    inset: auto;
+    grid-row: 3;
+    min-height: 0;
+    max-height: none;
+    overflow-y: auto;
+    padding: 8px 8px max(12px, env(safe-area-inset-bottom));
+    pointer-events: auto;
+  }
+  .companion-panel > * { flex: none; min-width: 0; }
+  .results-list { overflow: visible; }
+  .planner-controls, .admin-filter-row, .admin-header { flex-wrap: wrap; }
+  .pill-btn, .icon-btn { min-height: 44px; }
+  .admin-split > * { min-width: 0; }
+}
+
+.location-control { display: grid; justify-items: start; max-width: 160px; }
+.location-control [role="status"]:not(:empty) { background: var(--surface); color: var(--text); padding: 4px; }
+.review-fields { display: flex; gap: 8px; flex-wrap: wrap; }
+@media (min-width: 761px) {
+  .map-canvas .location-control { margin-left: 440px; }
 }

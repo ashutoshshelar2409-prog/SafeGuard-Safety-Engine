@@ -92,7 +92,7 @@ class TestReportAPI(unittest.TestCase):
     def test_submit_report_malformed_json_400(self):
         handler = self._create_handler("POST", "/api/reports")
         handler.rfile = io.BytesIO(b"{bad json:")
-        handler.headers = {"Content-Length": "10"}
+        handler.headers = {"Content-Length": "10", "Content-Type": "application/json"}
         handler.do_POST()
 
         handler.send_response.assert_called_with(400)

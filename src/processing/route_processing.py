@@ -32,6 +32,7 @@ def haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> fl
     a = (math.sin(dlat / 2) ** 2 +
          math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) *
          math.sin(dlon / 2) ** 2)
+    a = min(1.0, max(0.0, a))
     c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
     return R * c
@@ -89,12 +90,34 @@ def find_minimum_distance_to_route(
     """
     Finds the minimum distance in km from a target coordinate to any point on the route.
     """
-    min_dist = float("inf")
-    for pt in route_coords:
-        dist = haversine_distance(pt["latitude"], pt["longitude"], target_lat, target_lon)
-        if dist < min_dist:
-            min_dist = dist
-    return min_dist
+    if not route_coords:
+        return math.inf
+
+    def bearing(start, lat, lon):
+        phi = math.radians(start["latitude"])
+        end_phi = math.radians(lat)
+        delta = math.radians(lon - start["longitude"])
+        return math.atan2(math.sin(delta) * math.cos(end_phi),
+                          math.cos(phi) * math.sin(end_phi)
+                          - math.sin(phi) * math.cos(end_phi) * math.cos(delta))
+
+    previous = route_coords[0]
+    start_distance = haversine_distance(previous["latitude"], previous["longitude"], target_lat, target_lon)
+    nearest = start_distance
+    for end in route_coords[1:]:
+        lat, lon = end["latitude"], end["longitude"]
+        length = haversine_distance(previous["latitude"], previous["longitude"], lat, lon)
+        end_distance = haversine_distance(lat, lon, target_lat, target_lon)
+        nearest = min(nearest, end_distance)
+        # Project onto the great-circle arc; outside the arc an endpoint is closest.
+        angle = start_distance / 6371.0
+        delta = bearing(previous, target_lat, target_lon) - bearing(previous, lat, lon)
+        along = math.atan2(math.sin(angle) * math.cos(delta), math.cos(angle)) * 6371.0
+        if 0 < along < length:
+            cross = math.sin(angle) * math.sin(delta)
+            nearest = min(nearest, abs(math.asin(max(-1.0, min(1.0, cross)))) * 6371.0)
+        previous, start_distance = end, end_distance
+    return nearest
 
 
 def filter_data_near_route(

@@ -8,6 +8,7 @@ for SafeGuard's Safety Engine.
 from abc import ABC, abstractmethod
 import json
 import logging
+import math
 import os
 import urllib.error
 import urllib.request
@@ -41,6 +42,8 @@ class NoRouteFoundError(RoutingError):
 
 class RoutingProvider(ABC):
     """Abstract interface for routing engines."""
+
+    is_demo = False
 
     @abstractmethod
     def get_routes(self, request: RouteRequest) -> List[Route]:
@@ -190,7 +193,10 @@ class OSRMProvider(RoutingProvider):
             # Distance in OSRM is meters -> convert to kilometers
             dist_km = round(float(r.get("distance", 0.0)) / 1000.0, 3)
             # Duration in OSRM is seconds -> convert to minutes
-            dur_mins = round(float(r.get("duration", 0.0)) / 60.0, 2)
+            seconds = r.get("duration")
+            if not isinstance(seconds, (int, float)) or not math.isfinite(seconds) or seconds < 0:
+                raise RoutingAPIError("Routing provider returned an invalid travel duration.")
+            dur_mins = seconds / 60.0
 
             geometry = r.get("geometry", {})
             geo_coords = geometry.get("coordinates", [])
@@ -206,12 +212,8 @@ class OSRMProvider(RoutingProvider):
                     lat = float(point[1])
                     normalized_coords.append({"latitude": lat, "longitude": lon})
 
-            if not normalized_coords:
-                # Fallback to origin and destination if geometry is unexpectedly empty
-                normalized_coords = [
-                    {"latitude": request.origin.latitude, "longitude": request.origin.longitude},
-                    {"latitude": request.destination.latitude, "longitude": request.destination.longitude}
-                ]
+            if len(normalized_coords) < 2:
+                raise RoutingAPIError("Routing provider returned incomplete route geometry.")
 
             route_id = f"route_{idx + 1}"
             route = Route(
@@ -230,6 +232,8 @@ class MockRoutingProvider(RoutingProvider):
     Deterministic routing provider for testing and offline scenarios.
     Returns pre-configured realistic route alternatives without network access.
     """
+
+    is_demo = True
 
     def __init__(self, routes_to_return: Optional[List[Route]] = None):
         self.routes_to_return = routes_to_return or []

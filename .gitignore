@@ -8,3 +8,4 @@ data/processed/*
 !data/processed/.gitkeep
 .env
 bugkiller.md
+frontend/node_modules/

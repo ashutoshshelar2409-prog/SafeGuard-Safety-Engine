@@ -47,7 +47,7 @@ function PlaceAutocomplete({
   const wrapRef = useRef(null);
 
   useEffect(() => {
-    setText(value?.name || "");
+    if (value?.name) setText(value.name);
   }, [value]);
 
   useEffect(() => {
@@ -246,10 +246,12 @@ export default function App() {
   const recordRecentRoute = useCallback((orig, dest) => {
     if (!orig || !dest) return;
     setRecentRoutes((prev) => {
+      const origName = orig.name || "Origin";
+      const destName = dest.name || "Destination";
       const entry = {
-        id: `${orig.name}-${dest.name}`,
-        origin: orig,
-        destination: dest,
+        id: `${origName}-${destName}`,
+        origin: { ...orig, name: origName },
+        destination: { ...dest, name: destName },
         ts: Date.now(),
       };
       const filtered = prev.filter((item) => item.id !== entry.id);
@@ -274,7 +276,14 @@ export default function App() {
       bypassCache = false,
     }) => {
       if (!orig || !dest) return null;
-      const cacheKey = `${orig.latitude.toFixed(5)},${orig.longitude.toFixed(5)}->${dest.latitude.toFixed(5)},${dest.longitude.toFixed(5)}|${pref}|${night}|${reports.length}`;
+      const oLat = Number(orig.latitude);
+      const oLon = Number(orig.longitude);
+      const dLat = Number(dest.latitude);
+      const dLon = Number(dest.longitude);
+      if (!Number.isFinite(oLat) || !Number.isFinite(oLon) || !Number.isFinite(dLat) || !Number.isFinite(dLon)) {
+        return null;
+      }
+      const cacheKey = `${oLat.toFixed(5)},${oLon.toFixed(5)}->${dLat.toFixed(5)},${dLon.toFixed(5)}|${pref}|${night}|${reports.length}`;
       if (!exactRoutes && !bypassCache && routeCacheRef.current.has(cacheKey)) {
         const cachedRoutes = routeCacheRef.current.get(cacheKey);
         setRoutes(cachedRoutes);

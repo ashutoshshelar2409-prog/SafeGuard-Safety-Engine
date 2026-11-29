@@ -167,7 +167,7 @@ export default function RouteMap({
     });
 
     // Origin & Destination pins
-    if (origin?.latitude && origin?.longitude) {
+    if (origin?.latitude != null && origin?.longitude != null) {
       const ll = [origin.latitude, origin.longitude];
       bounds.push(ll);
       L.circleMarker(ll, {
@@ -181,7 +181,7 @@ export default function RouteMap({
         .addTo(markerLayer);
     }
 
-    if (destination?.latitude && destination?.longitude) {
+    if (destination?.latitude != null && destination?.longitude != null) {
       const ll = [destination.latitude, destination.longitude];
       bounds.push(ll);
       L.circleMarker(ll, {

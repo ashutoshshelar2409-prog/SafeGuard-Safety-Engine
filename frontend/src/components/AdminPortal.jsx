@@ -326,8 +326,7 @@ export default function AdminPortal({
       <header className="top-bar admin-header">
         <div className="brand">
           <div className="brand-mark" aria-hidden="true">
-            <img src={logo} alt="SafeGuard logo" style={{height:18, marginRight:4}} />
-            <ShieldCheck size={18} />
+            <img src={logo} alt="Safora logo" style={{ width: 24, height: 24, objectFit: "contain" }} />
           </div>
           <div>
             <div className="brand-title">SafeGuard · Moderator Portal</div>

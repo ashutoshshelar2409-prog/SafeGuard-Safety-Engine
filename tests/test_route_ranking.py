@@ -118,6 +118,14 @@ class TestRouteRanking(unittest.TestCase):
         # Route C has no winning tags
         self.assertEqual(self.eval_c.tags, [])
 
+    def test_sparse_route_can_only_win_fastest(self):
+        self.eval_a.data_coverage = "sparse"
+        self.eval_a.safety_score = 100
+        ranked = self.ranking_service.rank_routes([self.eval_a, self.eval_b])
+        self.assertEqual(self.eval_a.tags, ["fastest"])
+        self.assertEqual(self.eval_b.tags, ["safest", "balanced"])
+        self.assertIs(self.ranking_service.get_ranked_by_criterion(ranked, "safest")[0], self.eval_b)
+
     def test_single_route_ranking(self):
         routes = [self.eval_a]
         ranked = self.ranking_service.rank_routes(routes)

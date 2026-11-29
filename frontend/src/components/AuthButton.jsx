@@ -2,7 +2,7 @@ import React, { Suspense, lazy } from "react";
 
 // Lazy-load the Clerk-specific inner component
 const ClerkUI = lazy(() =>
-  import("@clerk/clerk-react")
+  import("@clerk/react")
     .then((mod) => ({
       default: function ClerkButtonImpl({ userStats, onShowLeaderboard }) {
         const { useUser, SignInButton, UserButton } = mod;

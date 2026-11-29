@@ -11,7 +11,7 @@ const hasClerk = CLERK_KEY && !CLERK_KEY.includes("REPLACE_WITH");
 async function bootstrap() {
   if (hasClerk) {
     try {
-      const { ClerkProvider } = await import("@clerk/clerk-react");
+      const { ClerkProvider } = await import("@clerk/react");
       createRoot(document.getElementById("root")).render(
         <React.StrictMode>
           <ClerkProvider publishableKey={CLERK_KEY} afterSignOutUrl="/">

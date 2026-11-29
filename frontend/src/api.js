@@ -1,4 +1,8 @@
-const API_BASE = "/api";
+const RAW_BASE =
+  import.meta.env.PROD && import.meta.env.VITE_API_BASE
+    ? import.meta.env.VITE_API_BASE.replace(/\/$/, "")
+    : "";
+const API_BASE = RAW_BASE ? (RAW_BASE.endsWith("/api") ? RAW_BASE : `${RAW_BASE}/api`) : "/api";
 
 async function parseJsonResponse(res) {
   const data = await res.json().catch(() => ({}));

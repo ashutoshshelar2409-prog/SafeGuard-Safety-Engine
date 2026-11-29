@@ -925,10 +925,12 @@ def run_server(host: str = "127.0.0.1", port: int = 8000):
 
 
 if __name__ == "__main__":
-    port = 8000
+    env_port = os.environ.get("PORT")
+    port = int(env_port) if env_port and env_port.isdigit() else 8000
+    host = os.environ.get("HOST") or ("0.0.0.0" if env_port else "127.0.0.1")
     if len(sys.argv) > 1:
         try:
             port = int(sys.argv[1])
         except ValueError:
             pass
-    run_server(port=port)
+    run_server(host=host, port=port)

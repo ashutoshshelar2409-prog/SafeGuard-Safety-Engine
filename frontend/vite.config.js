@@ -13,7 +13,7 @@ export default defineConfig({
     },
   },
   build: {
-    outDir: "../web",
+    outDir: process.env.VERCEL ? "dist" : "../web",
     emptyOutDir: true,
   },
 });

@@ -15,6 +15,7 @@
 5. [Scoring Methodology](#scoring-methodology)
 6. [Installation & Setup](#installation--setup)
 7. [Running the App & Server](#running-the-app--server)
+   - [Deploy on Vercel and Render](#deploy-on-vercel-and-render)
 8. [Frontend (Walker Map & Moderator Portal)](#frontend-walker-map--moderator-portal)
 9. [API Reference](#api-reference)
 10. [Running Tests](#running-tests)
@@ -311,6 +312,24 @@ npm run dev
 - **Rebuild `web/` bundle**: `npm --prefix frontend run build`
 
 ---
+
+### Deploy on Vercel and Render
+
+The [SafeGuard frontend](https://safe-guard-safety-engine.vercel.app/) runs on Vercel. The browser calls the Python API on Render directly.
+
+| Setting | Render web service | Vercel frontend |
+| --- | --- | --- |
+| Root directory | Leave blank (repository root) | `frontend` |
+| Runtime or framework | Python | Vite |
+| Build command | `pip install -r requirements.txt` | `npm run build` |
+| Start command | `python -m src.api.server` | — |
+| Health check path or output directory | `/api/health` | `dist` |
+
+1. On Render, add `https://safe-guard-safety-engine.vercel.app` to `SAFEGUARD_CORS_ORIGINS`. Preserve any existing origins in the comma-separated list. Deploy the service and open `/api/health` on its public URL to confirm it returns JSON.
+2. In Vercel's **Production** environment, set `VITE_API_BASE` to the public HTTPS URL copied from your Render service. Redeploy the frontend after changing this variable because Vite embeds it during the build.
+3. Open the frontend with the browser's Network panel open and reload. Select the request ending in `/api/places/presets`. Its hostname should match the Render service and its response should contain JSON.
+
+If the presets request goes to Vercel and returns HTML with status 200, the frontend is receiving its own homepage. Check the production value of `VITE_API_BASE` and rebuild. If the request goes to Render but the browser reports a CORS error, check that the Render allowlist contains the exact frontend origin, including `https://` and without a trailing slash.
 
 ## Frontend (Walker Map & Moderator Portal)
 

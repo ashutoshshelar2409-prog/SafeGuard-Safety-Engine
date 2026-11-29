@@ -340,6 +340,8 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
         # 1b. Serve uploaded report evidence images safely
         upload_match = UPLOAD_FILE_PATTERN.match(path)
         if upload_match:
+            if not self._check_admin_key():
+                return
             uploads_dir = os.path.abspath(os.environ.get("SAFEGUARD_UPLOADS_DIR") or "data/uploads")
             target = os.path.abspath(os.path.join(uploads_dir, upload_match.group(1)))
             if target.startswith(uploads_dir + os.sep) and os.path.isfile(target):

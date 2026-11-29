@@ -136,15 +136,16 @@ def load_dataset_metadata(data_dir: str = "data/raw") -> Dict[str, Any]:
         except Exception as exc:
             logger.warning("Failed to read %s: %s", meta_path, exc)
 
-    # Fallback: derive metadata from existing CSV mtimes (never fabricated)
+    # Local seed files have no verified fetch or observation time.
     datasets: Dict[str, Any] = {}
     for name, spec in DATASET_SCHEMAS.items():
         csv_path = os.path.join(data_dir, spec["filename"])
         if os.path.exists(csv_path):
-            mtime = datetime.fromtimestamp(os.path.getmtime(csv_path), tz=timezone.utc).isoformat()
             rows = _read_existing_csv(csv_path)
             datasets[name] = {
-                "last_updated": mtime,
+                "last_updated": None,
+                "observed_at": None,
+                "last_successful_fetch": None,
                 "record_count": len(rows),
                 "source": "local_seed",
                 "status": "loaded",
@@ -161,7 +162,9 @@ def compute_freshness_summary(data_dir: str = "data/raw") -> Dict[str, Any]:
     out_datasets: Dict[str, Any] = {}
 
     for name, info in datasets.items():
-        last_iso = info.get("last_updated")
+        last_iso = None
+        if info.get("source") == "openstreetmap_overpass":
+            last_iso = info.get("last_successful_fetch") or info.get("last_updated")
         age_seconds: Optional[float] = None
         freshness_state = "unknown"
         if last_iso:
@@ -179,6 +182,8 @@ def compute_freshness_summary(data_dir: str = "data/raw") -> Dict[str, Any]:
                 pass
         out_datasets[name] = {
             **info,
+            "last_successful_fetch": last_iso,
+            "observed_at": info.get("observed_at"),
             "age_seconds": round(age_seconds, 1) if age_seconds is not None else None,
             "freshness": freshness_state,
         }
@@ -186,6 +191,8 @@ def compute_freshness_summary(data_dir: str = "data/raw") -> Dict[str, Any]:
     overall_age = max(ages) if ages else None
     if meta.get("last_sync_status") == "error":
         overall_status = "fallback"
+    elif meta.get("last_sync_status") == "partial_error" or (ages and len(ages) < len(DATASET_SCHEMAS)):
+        overall_status = "partial"
     elif overall_age is None:
         overall_status = "unknown"
     elif overall_age <= 7200:
@@ -278,6 +285,8 @@ class DatasetUpdater:
                     updated_datasets.append(name)
                     meta.setdefault("datasets", {})[name] = {
                         "last_updated": now_iso,
+                        "last_successful_fetch": now_iso,
+                        "observed_at": None,
                         "record_count": len(merged_rows),
                         "source": fetch_result.source,
                         "status": "fresh",

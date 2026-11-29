@@ -9,3 +9,7 @@ data/processed/*
 .env
 bugkiller.md
 frontend/node_modules/
+
+data/uploads/
+data/safeguard.db*
+logs/

@@ -33,6 +33,38 @@ const STATUS_TABS = [
 
 import { STREET_TILES, popup } from "../mapPresentation";
 
+function EvidencePhoto({ url, adminKey }) {
+  const [photo, setPhoto] = useState("");
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    let objectUrl;
+    setPhoto("");
+    setError(false);
+    async function load() {
+      try {
+        if (!/^\/api\/uploads\/rep_[a-zA-Z0-9]+\.(jpg|png|webp)$/.test(url)) throw new Error();
+        const response = await fetch(url, {
+          headers: { "X-Admin-Key": adminKey }, cache: "no-store",
+          redirect: "error", signal: controller.signal,
+        });
+        if (!response.ok) throw new Error();
+        const blob = await response.blob();
+        if (!controller.signal.aborted) {
+          objectUrl = URL.createObjectURL(blob);
+          setPhoto(objectUrl);
+        }
+      } catch {
+        if (!controller.signal.aborted) setError(true);
+      }
+    }
+    load();
+    return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [url, adminKey]);
+  if (error) return <p role="status">Evidence photo unavailable.</p>;
+  return photo ? <img src={photo} alt="Evidence attached to this report" style={{ maxWidth: "100%", maxHeight: 240 }} /> : null;
+}
+
 function formatTime(isoString) {
   if (!isoString) return "Time unknown";
   const d = new Date(isoString);
@@ -575,6 +607,7 @@ export default function AdminPortal({
                           {rep.description}
                         </p>
 
+                        {isSelected && rep.image_url && <EvidencePhoto url={rep.image_url} adminKey={adminKey} />}
                         <div className="admin-row-foot">
                           <span className="hint">
                             {rep.report_id} · Severity {rep.severity}/5

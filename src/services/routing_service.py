@@ -73,9 +73,9 @@ class RoutingService:
         freshness_status = freshness.get("overall_status", "unknown")
 
         if has_supported and freshness_status == "fresh":
-            level, label = "high", "High confidence · Live OSM data"
+            level, label = "medium", "OSM data recently fetched (observation date unknown)"
         elif has_supported:
-            level, label = "medium", "Moderate confidence · Curated data"
+            level, label = "medium", "Curated data (observation date unknown)" if freshness_status == "unknown" else "Partial or older data coverage"
         else:
             level, label = "low", "Limited coverage · Baseline estimate"
 
@@ -100,6 +100,7 @@ class RoutingService:
             round(request.destination.longitude, 5),
             request.profile,
             bool(request.alternatives),
+            request.max_alternatives,
         )
         now = time.monotonic()
         with self._route_cache_lock:

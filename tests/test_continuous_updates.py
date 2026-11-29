@@ -289,3 +289,24 @@ def test_server_freshness_confidence_and_sse_on_verification(monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
+
+def test_new_seed_checkout_has_unknown_observation_date(tmp_path):
+    from types import SimpleNamespace
+    from src.services.routing_service import RoutingService
+    summary = compute_freshness_summary(str(_seed_temp_data_dir(tmp_path)))
+    assert summary["overall_status"] == "unknown"
+    assert all(row["last_successful_fetch"] is None for row in summary["datasets"].values())
+    confidence = RoutingService._build_confidence_indicator([SimpleNamespace(data_coverage="supported")], summary)
+    assert confidence["label"] == "Curated data (observation date unknown)"
+
+
+def test_geometry_cache_respects_requested_count(monkeypatch):
+    from src.models.route_request import RouteRequest
+    from src.services.routing_service import RoutingService
+    from src.providers.routing_provider import OSRMProvider
+    provider = OSRMProvider()
+    service = RoutingService(provider=provider)
+    monkeypatch.setattr(provider, "get_routes", lambda request: list(range(request.max_alternatives)))
+    for limit in (1, 3, 1):
+        request = RouteRequest(origin=(12, 77), destination=(13, 77), max_alternatives=limit)
+        assert len(service._get_routes_fast(provider, request)) == limit

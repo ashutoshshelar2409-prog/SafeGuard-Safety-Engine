@@ -14,7 +14,7 @@ from src.storage.report_store import DuplicateReportIdError, ReportStore
 
 _COLUMNS = """report_id, description, category, latitude, longitude, incident_time,
               submission_timestamp, review_status, severity, classification_result,
-              possible_duplicate_of, metadata, verified_at"""
+              possible_duplicate_of, metadata, verified_at, image_url"""
 
 
 class PostgresReportStore(ReportStore):
@@ -58,6 +58,7 @@ class PostgresReportStore(ReportStore):
                                AND column_name = %s""", (column,))
                 if cur.fetchone()["data_type"] == "uuid":
                     cur.execute(f"ALTER TABLE reports ALTER COLUMN {column} TYPE TEXT USING {column}::text")
+            cur.execute("ALTER TABLE reports ADD COLUMN IF NOT EXISTS image_url TEXT")
             cur.execute("ALTER TABLE reports ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ")
             cur.execute("ALTER TABLE reports ADD COLUMN IF NOT EXISTS the_geom geometry(Point,4326)")
             cur.execute("""CREATE INDEX IF NOT EXISTS reports_geography_idx
@@ -82,14 +83,14 @@ class PostgresReportStore(ReportStore):
         with self._cursor() as cur:
             cur.execute(f"""
                 INSERT INTO reports ({_COLUMNS}, the_geom)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
                         ST_SetSRID(ST_MakePoint(%s,%s),4326))
                 ON CONFLICT (report_id) DO NOTHING RETURNING report_id
             """, (report.report_id, report.description, report.category, report.latitude,
                   report.longitude, report.incident_time, report.submission_timestamp,
                   report.review_status.value, report.severity,
                   Json(classification.to_dict()) if classification else None,
-                  report.possible_duplicate_of, Json(report.metadata), report.verified_at,
+                  report.possible_duplicate_of, Json(report.metadata), report.verified_at, report.image_url,
                   report.longitude, report.latitude))
             if cur.fetchone() is None:
                 raise DuplicateReportIdError(report.report_id)

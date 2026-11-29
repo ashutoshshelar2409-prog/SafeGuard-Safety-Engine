@@ -55,6 +55,23 @@ class TestReportAPI(unittest.TestCase):
         handler.end_headers = MagicMock()
         return handler
 
+    def test_evidence_reads_require_moderator_credentials_at_every_status(self):
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+                "SAFEGUARD_UPLOADS_DIR": folder, "SAFEGUARD_ADMIN_KEY": "test-key"}):
+            report, _ = self.service.submit_report({
+                "description": "Broken lamp near the gate", "latitude": 12, "longitude": 77,
+                "image_data": "data:image/png;base64,aGVsbG8="})
+            for status in ("pending", "verified", "rejected"):
+                self.service.update_review_status(report.report_id, status)
+                public = self._create_handler("GET", report.image_url)
+                public.do_GET()
+                public.send_response.assert_called_with(401)
+                admin = self._create_handler("GET", report.image_url, headers={"X-Admin-Key": "test-key"})
+                admin.do_GET()
+                self.assertEqual(admin.wfile.getvalue(), b"hello")
+
     def test_submit_report_success_201(self):
         payload = {
             "description": "Pitch dark alley with broken streetlights near metro station",

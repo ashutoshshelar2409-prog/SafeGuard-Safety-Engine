@@ -1,0 +1,219 @@
+{
+  "info": {
+    "name": "SafeGuard Safety Engine API",
+    "schema": "https://schema.getpostman.com/schema/collection/v2.1.0.json",
+    "description": "API collection for SafeGuard Safety Engine - routing, safety scoring, and community reporting",
+    "auth": {
+      "type": "noauth"
+    },
+    "variables": []
+  },
+  "item": [
+    {
+      "name": "Health Check",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/api/health",
+          "host": [{ "enabled": true, "value": "localhost" }],
+          "port": "8000",
+          "path": ["api", "health"]
+        }
+      }
+    },
+    {
+      "name": "Calculate Routes",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "json",
+          "json": {
+            "origin": {
+              "latitude": 12.97,
+              "longitude": 77.59
+            },
+            "destination": {
+              "latitude": 12.98,
+              "longitude": 77.60
+            },
+            "preferred_ranking": "balanced",
+            "max_alternatives": 3
+          }
+        },
+        "url": {
+          "raw": "{{base_url}}/api/routes/calculate",
+          "host": [{ "enabled": true, "value": "localhost" }],
+          "port": "8000",
+          "path": ["api", "routes", "calculate"]
+        }
+      }
+    },
+    {
+      "name": "Compare Routes",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "json",
+          "json": {
+            "routes": [
+              {
+                "route_id": "route_1",
+                "coordinates": [
+                  {"latitude": 12.97, "longitude": 77.59},
+                  {"latitude": 12.98, "longitude": 77.60}
+                ]
+              }
+            ],
+            "preferred_ranking": "balanced"
+          }
+        },
+        "url": {
+          "raw": "{{base_url}}/api/routes/compare",
+          "host": [{ "enabled": true, "value": "localhost" }],
+          "port": "8000",
+          "path": ["api", "routes", "compare"]
+        }
+      }
+    },
+    {
+      "name": "Submit Community Report",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "json",
+          "json": {
+            "description": "Broken street lamp near bus stand",
+            "latitude": 12.9720,
+            "longitude": 77.5950,
+            "category": "streetlight_failure",
+            "severity": 2,
+            "incident_time": "2026-10-01T20:30:00Z"
+          }
+        },
+        "url": {
+          "raw": "{{base_url}}/api/reports",
+          "host": [{ "enabled": true, "value": "localhost" }],
+          "port": "8000",
+          "path": ["api", "reports"]
+        }
+      }
+    },
+    {
+      "name": "List Community Reports",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/api/reports",
+          "host": [{ "enabled": true, "value": "localhost" }],
+          "port": "8000",
+          "path": ["api", "reports"]
+        }
+      }
+    },
+    {
+      "name": "Get Report Summary",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/api/reports/summary?lat=12.97&lon=77.59&radius_km=2.0",
+          "host": [{ "enabled": true, "value": "localhost" }],
+          "port": "8000",
+          "path": ["api", "reports", "summary"]
+        }
+      }
+    },
+    {
+      "name": "Get Single Report",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/api/reports/rep_001",
+          "host": [{ "enabled": true, "value": "localhost" }],
+          "port": "8000",
+          "path": ["api", "reports", "rep_001"]
+        }
+      }
+    },
+    {
+      "name": "Update Report Review Status",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "X-Admin-Key",
+            "value": "{{admin_key}}"
+          }
+        ],
+        "body": {
+          "mode": "json",
+          "json": {
+            "status": "verified"
+          }
+        },
+        "url": {
+          "raw": "{{base_url}}/api/reports/rep_001/review",
+          "host": [{ "enabled": true, "value": "localhost" }],
+          "port": "8000",
+          "path": ["api", "reports", "rep_001", "review"]
+        }
+      }
+    },
+    {
+      "name": "Route Annotations",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "json",
+          "json": {
+            "origin": {
+              "latitude": 12.97,
+              "longitude": 77.59
+            },
+            "destination": {
+              "latitude": 12.98,
+              "longitude": 77.60
+            }
+          }
+        },
+        "url": {
+          "raw": "{{base_url}}/api/routes/calculate",
+          "host": [{ "enabled": true, "value": "localhost" }],
+          "port": "8000",
+          "path": ["api", "routes", "calculate"]
+        }
+      }
+    }
+  ]
+}

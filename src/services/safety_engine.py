@@ -36,7 +36,7 @@ from src.scoring.emergency_score import calculate_emergency_score
 from src.scoring.infrastructure_score import calculate_infrastructure_score
 from src.scoring.community_score import calculate_community_score
 from src.scoring.final_score import calculate_final_safety_score
-from src.config.weights import FACTOR_WEIGHTS
+from src.config.weights import FACTOR_WEIGHTS, get_weights
 
 
 def load_csv_file(path: str) -> Any:
@@ -149,7 +149,11 @@ class SafetyEngine:
             validate_community_reports(reports)
             self.community_reports = clean_community_reports(reports)
 
-    def analyze_route(self, route_input: Union[Route, Dict[str, Any], str]) -> Dict[str, Any]:
+    def analyze_route(
+        self,
+        route_input: Union[Route, Dict[str, Any], str],
+        night_mode: bool = False,
+    ) -> Dict[str, Any]:
         """
         Analyzes route safety and returns structured JSON output.
 
@@ -231,14 +235,16 @@ class SafetyEngine:
         }
 
         # Step 3: Compute final weighted safety score
-        final_score = calculate_final_safety_score(breakdown, FACTOR_WEIGHTS)
+        active_weights = get_weights(night_mode=night_mode)
+        final_score = calculate_final_safety_score(breakdown, active_weights)
 
         # Step 4: Return structured output format
         return {
             "route_id": route.route_id,
             "safety_score": final_score,
             "breakdown": breakdown,
-            "weights": FACTOR_WEIGHTS,
+            "weights": active_weights,
+            "night_mode": night_mode,
             "data_availability": data_availability,
             "data_quality": data_quality,
             "status": "success",

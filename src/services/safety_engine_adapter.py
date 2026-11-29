@@ -79,12 +79,13 @@ class SafetyEngineAdapter:
                     f"Route '{route.route_id}' has invalid coordinate at index {idx}: {pt}"
                 )
 
-    def analyze_route(self, route: Route) -> Dict[str, Any]:
+    def analyze_route(self, route: Route, night_mode: bool = False) -> Dict[str, Any]:
         """
         Calls Member 1's real `analyze_route(...)` method and validates the output.
 
         Args:
             route (Route): Validated Route model instance.
+            night_mode (bool): When True, prioritizes lighting and emergency access weights.
 
         Returns:
             Dict[str, Any]: Structured result dictionary containing:
@@ -101,7 +102,11 @@ class SafetyEngineAdapter:
         self.validate_route_for_engine(route)
 
         try:
-            raw_result = self.engine.analyze_route(route)
+            raw_result = (
+                self.engine.analyze_route(route, night_mode=True)
+                if night_mode
+                else self.engine.analyze_route(route)
+            )
         except Exception as exc:
             raise SafetyEngineIntegrationError(
                 f"Member 1's analyze_route() failed for route '{route.route_id}': {exc}"
@@ -130,33 +135,14 @@ class SafetyEngineAdapter:
             if factor not in breakdown:
                 logger.warning("Factor '%s' missing from Member 1 breakdown.", factor)
 
-        # Re-use the engine's own data_availability so that live community reports
-        # (fetched via _current_reports() inside analyze_route) are reflected here
-        # without re-running spatial filters against the stale engine.community_reports.
-        #
-        # NOTE: emergency_access is intentionally excluded from this check.
-        # The emergency score uses the full emergency_df (not proximity-filtered to the
-        # route), so it is always True — even for a route in Delhi with no local data.
-        # Only the four proximity-dependent factors reflect genuine data coverage.
-        data_availability = raw_result.get("data_availability", {})
-        proximity_factors = ("lighting", "crime", "infrastructure", "community")
-        has_coverage = any(
-            data_availability.get(f, False) for f in proximity_factors
-        )
-
+        # Require independent local datasets before recommending by safety.
+        # A newly reported hazard alone cannot make a route eligible.
+        availability = raw_result.get("data_availability", {})
+        covered = sum(bool(availability.get(f)) for f in ("lighting", "crime", "infrastructure"))
         result_copy = dict(raw_result)
-        if not has_coverage:
-            result_copy["data_coverage"] = "sparse"
-            result_copy["message"] = (
-                "Safety score calculated using baseline/fallback scores due to limited safety data "
-                "coverage in this geographic area. Not a guarantee of personal safety."
-            )
-        else:
-            result_copy["data_coverage"] = "supported"
-            result_copy["message"] = (
-                "Safety score calculated contextually based on available route safety parameters. "
-                "Not a guarantee of personal safety."
-            )
+        result_copy["data_coverage"] = "supported" if covered >= 2 else "sparse"
+        if covered < 2:
+            result_copy["message"] = "Insufficient local data for a safety or balanced recommendation. The score includes fallback values."
         result_copy["disclaimer"] = (
             "SafeGuard safety scores are contextual analytical estimates based on available historical "
             "and environmental datasets and do not guarantee personal safety."

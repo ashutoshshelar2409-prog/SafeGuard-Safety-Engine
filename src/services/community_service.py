@@ -21,6 +21,7 @@ from src.processing.report_validation import (
 from src.services.incident_classifier import IncidentClassifier
 from src.services.report_analysis import DuplicateDetector, ReportAggregator
 from src.storage.report_store import ReportStore, DuplicateReportIdError
+from src.services.verification_events import build_verification_event, VerificationEvent
 
 logger = logging.getLogger(__name__)
 
@@ -148,9 +149,15 @@ class CommunityReportService:
         """Calculates aggregate counts, categories, and review statuses."""
         return self.store.get_summary(lat=lat, lon=lon, radius_km=radius_km)
 
-    def update_review_status(self, report_id: str, new_status_str: str) -> Optional[Dict[str, Any]]:
+    def update_review_status(
+        self, report_id: str, new_status_str: str
+    ) -> Optional[Tuple[Dict[str, Any], VerificationEvent]]:
         """
         Updates review status (e.g., 'verified', 'rejected', 'duplicate').
+
+        Returns:
+            A tuple of (public_report_dict, verification_event) on success,
+            or None if the report was not found.
         """
         try:
             status_enum = ReviewStatus(new_status_str.lower().strip())
@@ -159,7 +166,14 @@ class CommunityReportService:
             raise ReportValidationError([f"Invalid review status: '{new_status_str}'. Must be one of {valid}."])
 
         updated = self.store.update_review_status(report_id, status_enum)
-        return updated.to_public_dict() if updated else None
+        if updated is None:
+            return None
+
+        # Build a privacy-safe verification event describing the change
+        previous_status = getattr(updated, "previous_review_status", ReviewStatus.PENDING)
+        event = build_verification_event(updated, previous_status, status_enum)
+
+        return updated.to_public_dict(), event
 
     def export_verified_reports_for_safety_engine(self) -> List[Dict[str, Any]]:
         """
@@ -174,6 +188,7 @@ class CommunityReportService:
                 "latitude": r.latitude,
                 "longitude": r.longitude,
                 "severity": r.severity,
+                "verified_at": r.verified_at,
                 "timestamp": r.incident_time or r.submission_timestamp,
                 "description": r.description,
             }

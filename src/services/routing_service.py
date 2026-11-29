@@ -5,6 +5,7 @@ safety score analysis via Member 1's SafetyEngine, and multi-criteria route rank
 """
 
 import logging
+import os
 from typing import Dict, Any, List, Optional, Union
 
 from src.models.route import Route
@@ -12,6 +13,7 @@ from src.models.route_request import Coordinate, RouteRequest, EvaluatedRoute
 from src.providers.routing_provider import RoutingProvider, OSRMProvider
 from src.services.safety_engine_adapter import SafetyEngineAdapter
 from src.services.route_ranking import RouteRankingService
+from src.services.route_annotations import annotate_routes
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +44,10 @@ class RoutingService:
             data_dir (str): Data directory for SafetyEngine if adapter not provided.
         """
         self.provider = provider or OSRMProvider()
+        self.walking_provider = provider or OSRMProvider(
+            base_url=os.environ.get("OSRM_WALKING_BASE_URL") or "https://routing.openstreetmap.de/routed-foot",
+            supported_profiles=["walking", "foot"],
+        )
         self.adapter = adapter or SafetyEngineAdapter(data_dir=data_dir)
         self.ranking_service = ranking_service or RouteRankingService()
 
@@ -69,14 +75,20 @@ class RoutingService:
             raise TypeError(f"Expected RouteRequest or dict, got {type(request_input)}")
 
         # Step 2: Fetch real routes from provider
-        routes = self.provider.get_routes(request)
+        walking = request.profile in ("walking", "foot")
+        provider = self.walking_provider if walking else self.provider
+        routes = provider.get_routes(request)
         if not routes:
             raise ValueError("No routes returned by provider.")
 
         # Step 3: Analyze each route through SafetyEngineAdapter
         evaluated_routes: List[EvaluatedRoute] = []
         for route in routes:
-            safety_output = self.adapter.analyze_route(route)
+            safety_output = (
+                self.adapter.analyze_route(route, night_mode=True)
+                if request.night_mode
+                else self.adapter.analyze_route(route)
+            )
             evaluated = EvaluatedRoute(
                 route=route,
                 safety_score=safety_output.get("safety_score", 0.0),
@@ -84,7 +96,7 @@ class RoutingService:
                 weights=safety_output.get("weights", {}),
                 status=safety_output.get("status", "success"),
                 message=safety_output.get("message", ""),
-                data_coverage=safety_output.get("data_coverage", "supported")
+                data_coverage=safety_output.get("data_coverage", "sparse")
             )
             evaluated_routes.append(evaluated)
 
@@ -97,25 +109,29 @@ class RoutingService:
             criterion=preferred_ranking
         )
 
-        # Step 6: Identify designated winners for frontend badges
-        fastest_winner = min(ranked_routes, key=lambda r: r.rank_fastest)
-        safest_winner = min(ranked_routes, key=lambda r: r.rank_safest)
-        balanced_winner = min(ranked_routes, key=lambda r: r.rank_balanced)
+        # Step 6: Annotate routes with nearby community report observations & help spots
+        community_reports = self.adapter.engine._current_reports()
+        lighting_data = getattr(self.adapter.engine, "lighting_df", None)
+        emergency_data = getattr(self.adapter.engine, "emergency_df", None)
+        annotate_routes(ordered_routes, community_reports, lighting_data, emergency_data=emergency_data,
+                        walking=walking and not provider.is_demo)
 
+        # Step 7: Identify designated winners for frontend badges
         return {
             "status": "success",
             "query": {
                 "origin": request.origin.to_dict(),
                 "destination": request.destination.to_dict(),
                 "profile": request.profile,
+                "is_demo": provider.is_demo,
                 "alternatives_requested": request.alternatives,
-                "preferred_ranking": preferred_ranking
+                "preferred_ranking": preferred_ranking,
+                "night_mode": request.night_mode,
             },
             "total_routes_found": len(ranked_routes),
             "recommendations": {
-                "fastest_route_id": fastest_winner.route.route_id,
-                "safest_route_id": safest_winner.route.route_id,
-                "balanced_route_id": balanced_winner.route.route_id
+                f"{tag}_route_id": next((r.route.route_id for r in ranked_routes if tag in r.tags), None)
+                for tag in ("fastest", "safest", "balanced")
             },
             "disclaimer": (
                 "SafeGuard safety scores are contextual analytical estimates based on available historical "
@@ -127,7 +143,8 @@ class RoutingService:
     def compare_custom_routes(
         self,
         routes: List[Union[Route, Dict[str, Any]]],
-        preferred_ranking: str = "balanced"
+        preferred_ranking: str = "balanced",
+        night_mode: bool = False,
     ) -> Dict[str, Any]:
         """
         Takes already generated or custom routes, runs them through the SafetyEngine,
@@ -147,7 +164,11 @@ class RoutingService:
 
         evaluated_routes: List[EvaluatedRoute] = []
         for route in parsed_routes:
-            safety_output = self.adapter.analyze_route(route)
+            safety_output = (
+                self.adapter.analyze_route(route, night_mode=True)
+                if night_mode
+                else self.adapter.analyze_route(route)
+            )
             evaluated = EvaluatedRoute(
                 route=route,
                 safety_score=safety_output.get("safety_score", 0.0),
@@ -155,7 +176,7 @@ class RoutingService:
                 weights=safety_output.get("weights", {}),
                 status=safety_output.get("status", "success"),
                 message=safety_output.get("message", ""),
-                data_coverage=safety_output.get("data_coverage", "supported")
+                data_coverage=safety_output.get("data_coverage", "sparse")
             )
             evaluated_routes.append(evaluated)
 
@@ -165,17 +186,18 @@ class RoutingService:
             criterion=preferred_ranking
         )
 
-        fastest_winner = min(ranked_routes, key=lambda r: r.rank_fastest)
-        safest_winner = min(ranked_routes, key=lambda r: r.rank_safest)
-        balanced_winner = min(ranked_routes, key=lambda r: r.rank_balanced)
+        # Annotate routes with nearby community report observations & help spots
+        community_reports = self.adapter.engine._current_reports()
+        lighting_data = getattr(self.adapter.engine, "lighting_df", None)
+        emergency_data = getattr(self.adapter.engine, "emergency_df", None)
+        annotate_routes(ordered_routes, community_reports, lighting_data, emergency_data=emergency_data)
 
         return {
             "status": "success",
             "total_routes_evaluated": len(ranked_routes),
             "recommendations": {
-                "fastest_route_id": fastest_winner.route.route_id,
-                "safest_route_id": safest_winner.route.route_id,
-                "balanced_route_id": balanced_winner.route.route_id
+                f"{tag}_route_id": next((r.route.route_id for r in ranked_routes if tag in r.tags), None)
+                for tag in ("fastest", "safest", "balanced")
             },
             "disclaimer": (
                 "SafeGuard safety scores are contextual analytical estimates based on available historical "

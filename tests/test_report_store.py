@@ -38,6 +38,22 @@ class TestReportStoreAndService(unittest.TestCase):
         self.assertEqual(retrieved.description, "Dark corner with broken street lamp")
         self.assertEqual(self.store.count(), 1)
 
+    def test_verification_time_survives_retry_and_reload(self):
+        report, _ = self.service.submit_report({
+            "description": "Broken street lamp", "latitude": 1, "longitude": 2,
+            "incident_time": "2020-01-01T12:00:00Z"})
+        verified, _ = self.service.update_review_status(report.report_id, "verified")
+        stamp = verified["verified_at"]
+        self.assertTrue(stamp)
+        self.assertNotEqual(stamp, report.incident_time)
+        service = CommunityReportService(store=ReportStore(self.persistence_path, seed_file=None))
+        retried, event = service.update_review_status(report.report_id, "verified")
+        self.assertEqual(retried["verified_at"], stamp)
+        self.assertFalse(event.is_newly_verified)
+        self.assertEqual(service.export_verified_reports_for_safety_engine()[0]["verified_at"], stamp)
+        rejected, _ = service.update_review_status(report.report_id, "rejected")
+        self.assertIsNone(rejected["verified_at"])
+
     def test_persistence_reload(self):
         report = CommunityReport(
             report_id="rep_test_persist",
@@ -101,8 +117,9 @@ class TestReportStoreAndService(unittest.TestCase):
         r, _ = self.service.submit_report(payload)
         self.assertEqual(r.review_status, ReviewStatus.PENDING)
 
-        updated = self.service.update_review_status(r.report_id, "verified")
-        self.assertIsNotNone(updated)
+        result = self.service.update_review_status(r.report_id, "verified")
+        self.assertIsNotNone(result)
+        updated, event = result
         self.assertEqual(updated["review_status"], "verified")
         self.assertTrue(updated["is_verified"])
 

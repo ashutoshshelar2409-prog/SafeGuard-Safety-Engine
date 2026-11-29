@@ -1,0 +1,15 @@
+name: SafeGuard SafeDev Environment
+values:
+  - key: base_url
+    value: "http://localhost:8000"
+    type: string
+    enabled: true
+  - key: admin_key
+    value: "change-me-before-deploying"
+    type: string
+    enabled: true
+  - key: origin
+    value: "http://localhost:5173"
+    type: string
+    enabled: true
+postmenocollection: SafeGuard_API_Collection.json

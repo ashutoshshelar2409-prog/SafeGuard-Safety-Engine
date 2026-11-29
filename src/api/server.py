@@ -42,6 +42,7 @@ from src.services.community_service import CommunityReportService
 from src.services.places_service import get_presets, search_places
 from src.processing.report_validation import ReportValidationError
 from src.storage.report_store import ReportStore
+from src.storage.rewards_db import RewardsDatabase
 from src.providers.routing_provider import RoutingProvider
 
 logger = logging.getLogger(__name__)
@@ -55,9 +56,14 @@ REPORTS_SUMMARY_PATHS = {"/reports/summary", "/api/reports/summary"}
 PLACES_SEARCH_PATHS = {"/places/search", "/api/places/search"}
 PLACES_PRESETS_PATHS = {"/places/presets", "/api/places/presets"}
 ADMIN_CHECK_PATHS = {"/admin/check", "/api/admin/check"}
+LEADERBOARD_PATHS = {"/leaderboard", "/api/leaderboard"}
+REWARDS_ME_PATHS = {"/rewards/me", "/api/rewards/me"}
+REWARDS_CLAIM_PATHS = {"/rewards/claim-coupon", "/api/rewards/claim-coupon"}
+USERS_SYNC_PATHS = {"/users/sync", "/api/users/sync"}
 
 REPORT_ITEM_PATTERN = re.compile(r"^/(?:api/)?reports/([a-zA-Z0-9_\-]+)$")
 REPORT_REVIEW_PATTERN = re.compile(r"^/(?:api/)?reports/([a-zA-Z0-9_\-]+)/review$")
+UPLOAD_FILE_PATTERN = re.compile(r"^/api/uploads/(rep_[a-zA-Z0-9]+\.(?:jpg|png|webp))$")
 
 # Static frontend assets directory
 WEB_DIR = os.path.join(project_root, "web")
@@ -70,6 +76,12 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
 
     routing_service: Optional[RoutingService] = None
     report_service: Optional[CommunityReportService] = None
+    rewards_db: Optional[RewardsDatabase] = None
+
+    def _get_rewards_db(self) -> RewardsDatabase:
+        if SafeGuardRequestHandler.rewards_db is None:
+            SafeGuardRequestHandler.rewards_db = RewardsDatabase()
+        return SafeGuardRequestHandler.rewards_db
 
     def _normalize_path(self) -> str:
         """Parses and normalizes the request URL path (stripping trailing slash)."""
@@ -110,7 +122,7 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Admin-Key")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Admin-Key, X-Clerk-User-Id")
         if extra_headers:
             for key, val in extra_headers.items():
                 self.send_header(key, val)
@@ -155,21 +167,19 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Admin-Key")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Admin-Key, X-Clerk-User-Id")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", "0")
         self.end_headers()
 
-    # Bug 4 fix: maximum allowed request body size (100 KB)
+    # Bug 4 fix: maximum allowed request body size (100 KB default, 2 MB for photo reports)
     _MAX_BODY_BYTES: int = 100 * 1024  # 100 KB
+    _MAX_REPORT_BODY_BYTES: int = 2 * 1024 * 1024  # 2 MB for photo attachments
 
-    def _read_json_body(self) -> Optional[Dict[str, Any]]:
-        """Reads and parses JSON request body, sending 400 response on failure.
-
-        Bug 4 fix: Enforces a 100 KB cap on Content-Length before reading any
-        bytes, preventing large bodies from being fully buffered into memory.
-        """
+    def _read_json_body(self, max_bytes: Optional[int] = None) -> Optional[Dict[str, Any]]:
+        """Reads and parses JSON request body, sending 400 response on failure."""
+        limit = max_bytes if max_bytes is not None else self._MAX_BODY_BYTES
         try:
             content_length_header = self.headers.get("Content-Length")
             if not content_length_header:
@@ -182,10 +192,10 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
             if content_length <= 0:
                 self._send_error_response(400, "Request body cannot be empty. JSON payload required.")
                 return None
-            if content_length > self._MAX_BODY_BYTES:
+            if content_length > limit:
                 self._send_error_response(
                     413,
-                    f"Request body exceeds the {self._MAX_BODY_BYTES}-byte limit."
+                    f"Request body exceeds the {limit}-byte limit."
                 )
                 return None
             content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
@@ -229,6 +239,41 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
                 }
             }
             self._send_json_response(200, payload)
+            return
+
+        # 1b. Serve uploaded report evidence images safely
+        upload_match = UPLOAD_FILE_PATTERN.match(path)
+        if upload_match:
+            uploads_dir = os.path.abspath(os.environ.get("SAFEGUARD_UPLOADS_DIR") or "data/uploads")
+            target = os.path.abspath(os.path.join(uploads_dir, upload_match.group(1)))
+            if target.startswith(uploads_dir + os.sep) and os.path.isfile(target):
+                self._serve_static_file(target)
+            else:
+                self._send_error_response(404, "Uploaded image not found.")
+            return
+
+        # 1c. Leaderboard & personal rewards
+        if path in LEADERBOARD_PATHS:
+            limit_raw = params.get("limit", "20")
+            try:
+                limit = max(1, min(50, int(limit_raw)))
+            except ValueError:
+                limit = 20
+            board = self._get_rewards_db().get_leaderboard(limit=limit)
+            self._send_json_response(200, {
+                "status": "success",
+                "leaderboard": board,
+                "top_coupon_slots": 10,
+            })
+            return
+
+        if path in REWARDS_ME_PATHS:
+            uid = (self.headers.get("X-Clerk-User-Id", "") or params.get("user_id", "")).strip()
+            if not uid:
+                self._send_error_response(401, "Sign in with Clerk to view your rewards and rank.")
+                return
+            stats = self._get_rewards_db().get_user_stats(uid)
+            self._send_json_response(200, {"status": "success", "rewards": stats})
             return
 
         # 2. Method-not-allowed checks for POST-only route endpoints
@@ -284,7 +329,8 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
             time_window = params.get("time_window")
             since_iso = params.get("since")
 
-            reports = report_svc.get_public_reports(
+            fetcher = report_svc.get_admin_reports if moderator_queue else report_svc.get_public_reports
+            reports = fetcher(
                 status=status if moderator_queue else "verified",
                 category=category,
                 lat=lat,
@@ -399,9 +445,11 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
         is_calc = path in CALCULATE_PATHS
         is_compare = path in COMPARE_PATHS
         is_reports = path in REPORTS_PATHS
+        is_users_sync = path in USERS_SYNC_PATHS
+        is_claim_coupon = path in REWARDS_CLAIM_PATHS
         review_match = REPORT_REVIEW_PATTERN.match(path)
 
-        if not (is_calc or is_compare or is_reports or review_match):
+        if not (is_calc or is_compare or is_reports or is_users_sync or is_claim_coupon or review_match):
             # Check if this was a GET on single report item
             if REPORT_ITEM_PATTERN.match(path):
                 self._send_error_response(
@@ -413,9 +461,35 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
             self._send_error_response(404, f"Endpoint '{path}' not found.")
             return
 
-        # Read JSON body
-        body = self._read_json_body()
+        # Read JSON body (allow up to 2 MB for photo attachments on /api/reports)
+        body = self._read_json_body(max_bytes=self._MAX_REPORT_BODY_BYTES if is_reports else None)
         if body is None:
+            return
+
+        if is_users_sync:
+            uid = str(body.get("clerk_user_id") or self.headers.get("X-Clerk-User-Id", "")).strip()
+            if not uid:
+                self._send_error_response(400, "clerk_user_id is required.")
+                return
+            stats = self._get_rewards_db().upsert_user(
+                clerk_user_id=uid,
+                display_name=body.get("display_name"),
+                email=body.get("email"),
+                avatar_url=body.get("avatar_url"),
+            )
+            self._send_json_response(200, {"status": "success", "rewards": stats})
+            return
+
+        if is_claim_coupon:
+            uid = str(body.get("clerk_user_id") or self.headers.get("X-Clerk-User-Id", "")).strip()
+            if not uid:
+                self._send_error_response(401, "Sign in with Clerk to claim your Top-10 coupon.")
+                return
+            try:
+                coupon = self._get_rewards_db().claim_top10_coupon(uid)
+                self._send_json_response(200, {"status": "success", "coupon": coupon})
+            except PermissionError as exc:
+                self._send_error_response(403, str(exc))
             return
 
         # 1. Route calculation
@@ -515,11 +589,26 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
             report_svc = self.report_service or CommunityReportService()
             try:
                 report, meta = report_svc.submit_report(body)
+                reporter = body.get("reporter") if isinstance(body.get("reporter"), dict) else {}
+                clerk_uid = str(
+                    reporter.get("clerk_user_id") or self.headers.get("X-Clerk-User-Id", "")
+                ).strip()
+                rewards_stats = None
+                if clerk_uid:
+                    rewards_stats = self._get_rewards_db().record_submission(
+                        report_id=report.report_id,
+                        clerk_user_id=clerk_uid,
+                        display_name=reporter.get("display_name"),
+                        email=reporter.get("email"),
+                        avatar_url=reporter.get("avatar_url"),
+                        has_photo=bool(report.image_url),
+                    )
                 response_payload = {
                     "status": "success",
                     "message": "Community incident report submitted successfully.",
                     "report": report.to_public_dict(),
-                    "metadata": meta
+                    "metadata": meta,
+                    "rewards": rewards_stats,
                 }
                 self._send_json_response(201, response_payload)
             except ReportValidationError as exc:
@@ -546,6 +635,8 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
                     self._send_error_response(404, f"Report '{report_id}' not found.")
                     return
                 updated, event = result
+                if str(new_status).lower() == "verified":
+                    self._get_rewards_db().award_verification_bonus(report_id)
                 self._send_json_response(200, {
                     "status": "success",
                     "message": f"Report '{report_id}' review status updated to '{new_status}'.",
@@ -589,6 +680,8 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
                 self._send_error_response(404, f"Report '{report_id}' not found.")
                 return
             updated, event = result
+            if str(new_status).lower() == "verified":
+                self._get_rewards_db().award_verification_bonus(report_id)
             self._send_json_response(200, {
                 "status": "success",
                 "message": f"Report '{report_id}' review status updated to '{new_status}'.",

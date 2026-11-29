@@ -97,6 +97,7 @@ class CommunityReport:
     severity: int = 1
     classification_result: Optional[ClassificationResult] = None
     possible_duplicate_of: Optional[str] = None
+    image_url: Optional[str] = None
     metadata: Dict[str, Any] = field(default_factory=dict)
 
     verified_at: Optional[str] = None
@@ -128,6 +129,7 @@ class CommunityReport:
             "severity": int(self.severity),
             "classification_result": self.classification_result.to_dict() if self.classification_result else None,
             "possible_duplicate_of": self.possible_duplicate_of,
+            "image_url": self.image_url,
             "metadata": self.metadata,
         }
 
@@ -160,6 +162,7 @@ class CommunityReport:
                 "needs_review": self.classification_result.needs_review,
             } if self.classification_result else None,
             "possible_duplicate_of": self.possible_duplicate_of,
+            "has_photo": bool(self.image_url),
             "source": "community_crowdsourced",
             "disclaimer": "Community reports are crowdsourced user observations and do not represent confirmed crime statistics."
         }
@@ -206,5 +209,6 @@ class CommunityReport:
             severity=int(data.get("severity", 1)),
             classification_result=classification_result,
             possible_duplicate_of=data.get("possible_duplicate_of"),
+            image_url=data.get("image_url"),
             metadata=dict(data.get("metadata", {}))
         )

@@ -13,22 +13,29 @@ import {
   Search,
   Shield,
   Sun,
+  Trophy,
   X,
 } from "lucide-react";
 import {
   calculateRoutes,
   compareExactRoutes,
+  fetchMyRewards,
   fetchPresets,
   fetchReports,
   searchPlaces,
   submitReport,
+  syncUser,
 } from "./api";
 import logo from "./assets/logo.png";
 import AdminPortal from "./components/AdminPortal";
+import AuthButton from "./components/AuthButton";
+import Leaderboard from "./components/Leaderboard";
 import ReportModal from "./components/ReportModal";
+import RewardsBar from "./components/RewardsBar";
 import RouteCard from "./components/RouteCard";
 import RouteMap from "./components/RouteMap";
 
+// ── Place autocomplete ────────────────────────────────────────────────────────
 const placeCache = new Map();
 
 function PlaceAutocomplete({
@@ -52,9 +59,7 @@ function PlaceAutocomplete({
 
   useEffect(() => {
     const handleOutside = (e) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target)) {
-        setOpen(false);
-      }
+      if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false);
     };
     document.addEventListener("pointerdown", handleOutside);
     return () => document.removeEventListener("pointerdown", handleOutside);
@@ -62,19 +67,14 @@ function PlaceAutocomplete({
 
   const loadSuggestions = async (q) => {
     const key = (q || "").trim().toLowerCase();
-    if (placeCache.has(key)) {
-      setSuggestions(placeCache.get(key));
-      return;
-    }
+    if (placeCache.has(key)) { setSuggestions(placeCache.get(key)); return; }
     try {
       const data = await searchPlaces(q);
       const places = data.places || [];
       if (placeCache.size > 100) placeCache.clear();
       placeCache.set(key, places);
       setSuggestions(places);
-    } catch {
-      setSuggestions([]);
-    }
+    } catch { setSuggestions([]); }
   };
 
   const handleChange = (e) => {
@@ -86,11 +86,6 @@ function PlaceAutocomplete({
     timerRef.current = setTimeout(() => loadSuggestions(next), 140);
   };
 
-  const handleFocus = () => {
-    setOpen(true);
-    loadSuggestions(text);
-  };
-
   return (
     <div className="place-field" ref={wrapRef}>
       <div className="place-input-wrap">
@@ -100,7 +95,7 @@ function PlaceAutocomplete({
           aria-label={label}
           placeholder={label}
           value={text}
-          onFocus={handleFocus}
+          onFocus={() => { setOpen(true); loadSuggestions(text); }}
           onChange={handleChange}
         />
         {text && (
@@ -108,12 +103,7 @@ function PlaceAutocomplete({
             type="button"
             className="input-clear-btn"
             aria-label={`Clear ${label}`}
-            onClick={() => {
-              setText("");
-              if (onEdit) onEdit();
-              setOpen(true);
-              loadSuggestions("");
-            }}
+            onClick={() => { setText(""); if (onEdit) onEdit(); setOpen(true); loadSuggestions(""); }}
           >
             <X size={13} />
           </button>
@@ -128,14 +118,7 @@ function PlaceAutocomplete({
               role="option"
               className="suggestion-item gps-option"
               onClick={() => {
-                const gpsPlace = {
-                  id: "live_gps",
-                  name: "Your location",
-                  area: "Live GPS",
-                  latitude: liveGps.latitude,
-                  longitude: liveGps.longitude,
-                  isLiveGps: true,
-                };
+                const gpsPlace = { id: "live_gps", name: "Your location", area: "Live GPS", latitude: liveGps.latitude, longitude: liveGps.longitude, isLiveGps: true };
                 setText("Your location");
                 setOpen(false);
                 onSelectPlace(gpsPlace);
@@ -144,9 +127,7 @@ function PlaceAutocomplete({
               <span className="suggestion-name" style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--gblue)" }}>
                 <Crosshair size={14} /> Your location (GPS)
               </span>
-              <span className="suggestion-sub">
-                {liveGps.latitude.toFixed(4)}, {liveGps.longitude.toFixed(4)}
-              </span>
+              <span className="suggestion-sub">{liveGps.latitude.toFixed(4)}, {liveGps.longitude.toFixed(4)}</span>
             </button>
           )}
           {suggestions.map((place) => (
@@ -155,16 +136,10 @@ function PlaceAutocomplete({
               type="button"
               role="option"
               className="suggestion-item"
-              onClick={() => {
-                setText(place.name);
-                setOpen(false);
-                onSelectPlace(place);
-              }}
+              onClick={() => { setText(place.name); setOpen(false); onSelectPlace(place); }}
             >
               <span className="suggestion-name">{place.name}</span>
-              <span className="suggestion-sub">
-                {[place.area, place.subtitle].filter(Boolean).join(" · ")}
-              </span>
+              <span className="suggestion-sub">{[place.area, place.subtitle].filter(Boolean).join(" · ")}</span>
             </button>
           ))}
         </div>
@@ -173,7 +148,8 @@ function PlaceAutocomplete({
   );
 }
 
-export default function App() {
+// ── Main App ──────────────────────────────────────────────────────────────────
+export default function App({ clerkEnabled = false }) {
   const [pathname, setPathname] = useState(() => window.location.pathname || "/");
   const [theme, setTheme] = useState("light");
   const [presets, setPresets] = useState([]);
@@ -185,13 +161,10 @@ export default function App() {
   const userEditedOriginRef = useRef(false);
 
   const [directionsOpen, setDirectionsOpen] = useState(false);
-  const [railPanel, setRailPanel] = useState(null); // null | 'saved' | 'recents'
+  const [railPanel, setRailPanel] = useState(null); // null | 'saved' | 'recents' | 'leaderboard'
   const [recentRoutes, setRecentRoutes] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("safeguard_recent_routes") || "[]");
-    } catch {
-      return [];
-    }
+    try { return JSON.parse(localStorage.getItem("safeguard_recent_routes") || "[]"); }
+    catch { return []; }
   });
 
   const [rankingMode, setRankingMode] = useState("safest");
@@ -212,6 +185,48 @@ export default function App() {
   const [highlightedRouteIds, setHighlightedRouteIds] = useState([]);
   const [toast, setToast] = useState("");
 
+  // ── Clerk / rewards state ──────────────────────────────────────────────────
+  const [clerkUser, setClerkUser] = useState(null);
+  const [userStats, setUserStats] = useState(null);
+  const [leaderboardOpen, setLeaderboardOpen] = useState(false);
+
+  // Listen to Clerk's global user object
+  useEffect(() => {
+    if (!clerkEnabled) return;
+    let interval;
+    const check = () => {
+      const c = window.Clerk;
+      if (c) {
+        setClerkUser(c.user || null);
+        clearInterval(interval);
+        // Also set up listener for sign-in/out
+        c.addListener?.((resources) => {
+          setClerkUser(resources.user || null);
+        });
+      }
+    };
+    interval = setInterval(check, 300);
+    check();
+    return () => clearInterval(interval);
+  }, [clerkEnabled]);
+
+  // Sync user to backend + fetch rewards when Clerk user changes
+  useEffect(() => {
+    if (!clerkEnabled || !clerkUser) { setUserStats(null); return; }
+    const uid = clerkUser.id;
+    // Sync profile
+    syncUser({
+      clerkUserId: uid,
+      displayName: clerkUser.fullName || clerkUser.username || "SafeGuard User",
+      email: clerkUser.primaryEmailAddress?.emailAddress || "",
+      avatarUrl: clerkUser.imageUrl || "",
+    }).catch(() => {});
+    // Fetch rewards
+    fetchMyRewards(uid)
+      .then((data) => setUserStats(data || null))
+      .catch(() => setUserStats(null));
+  }, [clerkEnabled, clerkUser]);
+
   const routeCacheRef = useRef(new Map());
   const isAdminRoute = pathname === "/admin" || pathname.startsWith("/admin/");
 
@@ -221,15 +236,11 @@ export default function App() {
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
-  useEffect(() => {
-    document.documentElement.setAttribute("data-theme", theme);
-  }, [theme]);
+  useEffect(() => { document.documentElement.setAttribute("data-theme", theme); }, [theme]);
 
   const showToast = useCallback((msg) => {
     setToast(msg);
-    setTimeout(() => {
-      setToast((curr) => (curr === msg ? "" : curr));
-    }, 3600);
+    setTimeout(() => setToast((curr) => (curr === msg ? "" : curr)), 3600);
   }, []);
 
   const refreshReports = useCallback(async () => {
@@ -238,9 +249,7 @@ export default function App() {
       const list = data.reports || [];
       setReports(list);
       return list;
-    } catch {
-      return [];
-    }
+    } catch { return []; }
   }, []);
 
   const recordRecentRoute = useCallback((orig, dest) => {
@@ -248,52 +257,29 @@ export default function App() {
     setRecentRoutes((prev) => {
       const origName = orig.name || "Origin";
       const destName = dest.name || "Destination";
-      const entry = {
-        id: `${origName}-${destName}`,
-        origin: { ...orig, name: origName },
-        destination: { ...dest, name: destName },
-        ts: Date.now(),
-      };
+      const entry = { id: `${origName}-${destName}`, origin: { ...orig, name: origName }, destination: { ...dest, name: destName }, ts: Date.now() };
       const filtered = prev.filter((item) => item.id !== entry.id);
       const next = [entry, ...filtered].slice(0, 6);
-      try {
-        localStorage.setItem("safeguard_recent_routes", JSON.stringify(next));
-      } catch {
-        // Ignore storage quota errors
-      }
+      try { localStorage.setItem("safeguard_recent_routes", JSON.stringify(next)); } catch {}
       return next;
     });
   }, []);
 
   const routeRequestId = useRef(0);
   const runRouteSearch = useCallback(
-    async ({
-      orig,
-      dest,
-      pref = rankingMode,
-      night = nightMode,
-      exactRoutes = null,
-      bypassCache = false,
-    }) => {
+    async ({ orig, dest, pref = rankingMode, night = nightMode, exactRoutes = null, bypassCache = false }) => {
       if (!orig || !dest) return null;
-      const oLat = Number(orig.latitude);
-      const oLon = Number(orig.longitude);
-      const dLat = Number(dest.latitude);
-      const dLon = Number(dest.longitude);
-      if (!Number.isFinite(oLat) || !Number.isFinite(oLon) || !Number.isFinite(dLat) || !Number.isFinite(dLon)) {
-        return null;
-      }
+      const oLat = Number(orig.latitude), oLon = Number(orig.longitude);
+      const dLat = Number(dest.latitude), dLon = Number(dest.longitude);
+      if (!Number.isFinite(oLat) || !Number.isFinite(oLon) || !Number.isFinite(dLat) || !Number.isFinite(dLon)) return null;
+
       const cacheKey = `${oLat.toFixed(5)},${oLon.toFixed(5)}->${dLat.toFixed(5)},${dLon.toFixed(5)}|${pref}|${night}|${reports.length}`;
       if (!exactRoutes && !bypassCache && routeCacheRef.current.has(cacheKey)) {
-        const cachedRoutes = routeCacheRef.current.get(cacheKey);
-        setRoutes(cachedRoutes);
+        const cached = routeCacheRef.current.get(cacheKey);
+        setRoutes(cached);
         setRouteError("");
-        if (cachedRoutes.length > 0) {
-          setSelectedRouteId((prev) =>
-            cachedRoutes.some((r) => r.route_id === prev) ? prev : cachedRoutes[0].route_id
-          );
-        }
-        return cachedRoutes;
+        if (cached.length > 0) setSelectedRouteId((p) => cached.some((r) => r.route_id === p) ? p : cached[0].route_id);
+        return cached;
       }
 
       const id = ++routeRequestId.current;
@@ -301,17 +287,8 @@ export default function App() {
       setRouteError("");
       try {
         const data = exactRoutes
-          ? await compareExactRoutes({
-              routes: exactRoutes,
-              preferredRanking: pref,
-              nightMode: night,
-            })
-          : await calculateRoutes({
-              origin: orig,
-              destination: dest,
-              preferredRanking: pref,
-              nightMode: night,
-            });
+          ? await compareExactRoutes({ routes: exactRoutes, preferredRanking: pref, nightMode: night })
+          : await calculateRoutes({ origin: orig, destination: dest, preferredRanking: pref, nightMode: night });
         if (routeRequestId.current !== id) return null;
         const nextRoutes = data.routes || [];
         if (!exactRoutes) {
@@ -320,13 +297,7 @@ export default function App() {
           recordRecentRoute(orig, dest);
         }
         setRoutes(nextRoutes);
-        if (nextRoutes.length > 0) {
-          setSelectedRouteId((prev) =>
-            nextRoutes.some((r) => r.route_id === prev)
-              ? prev
-              : nextRoutes[0].route_id
-          );
-        }
+        if (nextRoutes.length > 0) setSelectedRouteId((p) => nextRoutes.some((r) => r.route_id === p) ? p : nextRoutes[0].route_id);
         return nextRoutes;
       } catch {
         if (routeRequestId.current === id) {
@@ -341,69 +312,39 @@ export default function App() {
     [rankingMode, nightMode, reports.length, recordRecentRoute]
   );
 
-  // Fast parallel boot: fetch reports + presets simultaneously
+  // Fast parallel boot
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const [, presetRes] = await Promise.all([
-        refreshReports(),
-        fetchPresets().catch(() => ({ presets: [] })),
-      ]);
+      const [, presetRes] = await Promise.all([refreshReports(), fetchPresets().catch(() => ({ presets: [] }))]);
       if (!mounted) return;
       const list = presetRes.presets || [];
       setPresets(list);
-
       if (list.length > 0) {
         const first = list[0];
-        if (!userEditedOriginRef.current) {
-          setOrigin((curr) => curr || first.origin);
-        }
+        if (!userEditedOriginRef.current) setOrigin((curr) => curr || first.origin);
         setDestination((curr) => curr || first.destination);
       }
     })();
-    return () => {
-      mounted = false;
-    };
+    return () => { mounted = false; };
   }, [refreshReports]);
 
-  // Auto-detect user's standing GPS position and use it as default origin
-  const handleLocationDetected = useCallback(
-    (coords) => {
-      setLiveGps(coords);
-      if (!userEditedOriginRef.current) {
-        const gpsOrigin = {
-          id: "live_gps",
-          name: "Your location",
-          area: "Live GPS",
-          latitude: coords.latitude,
-          longitude: coords.longitude,
-          isLiveGps: true,
-        };
-        setOrigin(gpsOrigin);
-      }
-    },
-    []
-  );
+  const handleLocationDetected = useCallback((coords) => {
+    setLiveGps(coords);
+    if (!userEditedOriginRef.current) {
+      setOrigin({ id: "live_gps", name: "Your location", area: "Live GPS", latitude: coords.latitude, longitude: coords.longitude, isLiveGps: true });
+    }
+  }, []);
 
-  const handleRecenterOrigin = useCallback(
-    (coords) => {
-      const gpsOrigin = {
-        id: "live_gps",
-        name: "Your location",
-        area: "Live GPS",
-        latitude: coords.latitude,
-        longitude: coords.longitude,
-        isLiveGps: true,
-      };
-      setLiveGps(coords);
-      if (directionsOpen && destination) {
-        userEditedOriginRef.current = false;
-        setOrigin(gpsOrigin);
-        runRouteSearch({ orig: gpsOrigin, dest: destination });
-      }
-    },
-    [directionsOpen, destination, runRouteSearch]
-  );
+  const handleRecenterOrigin = useCallback((coords) => {
+    const gpsOrigin = { id: "live_gps", name: "Your location", area: "Live GPS", latitude: coords.latitude, longitude: coords.longitude, isLiveGps: true };
+    setLiveGps(coords);
+    if (directionsOpen && destination) {
+      userEditedOriginRef.current = false;
+      setOrigin(gpsOrigin);
+      runRouteSearch({ orig: gpsOrigin, dest: destination });
+    }
+  }, [directionsOpen, destination, runRouteSearch]);
 
   const handleSelectPreset = (preset) => {
     userEditedOriginRef.current = true;
@@ -414,10 +355,7 @@ export default function App() {
     setRailPanel(null);
     setVerificationBanner(null);
     setHighlightedRouteIds([]);
-    runRouteSearch({
-      orig: preset.origin,
-      dest: preset.destination,
-    });
+    runRouteSearch({ orig: preset.origin, dest: preset.destination });
   };
 
   function invalidatePlace(setPlace, isOrigin = false) {
@@ -434,26 +372,14 @@ export default function App() {
     userEditedOriginRef.current = !place.isLiveGps;
     setActivePresetId(null);
     setOrigin(place);
-    if (destination) {
-      runRouteSearch({ orig: place, dest: destination });
-    }
+    if (destination) runRouteSearch({ orig: place, dest: destination });
   };
 
   const handleDestinationSelect = (place) => {
     setActivePresetId(null);
     setDestination(place);
     setDirectionsOpen(true);
-    const activeOrig =
-      origin ||
-      (liveGps
-        ? {
-            id: "live_gps",
-            name: "Your location",
-            latitude: liveGps.latitude,
-            longitude: liveGps.longitude,
-            isLiveGps: true,
-          }
-        : null);
+    const activeOrig = origin || (liveGps ? { id: "live_gps", name: "Your location", latitude: liveGps.latitude, longitude: liveGps.longitude, isLiveGps: true } : null);
     if (activeOrig) {
       if (!origin) setOrigin(activeOrig);
       runRouteSearch({ orig: activeOrig, dest: place });
@@ -463,75 +389,37 @@ export default function App() {
   const handleSwapEndpoints = () => {
     if (!origin && !destination) return;
     userEditedOriginRef.current = true;
-    const prevOrig = origin;
-    const prevDest = destination;
+    const prevOrig = origin, prevDest = destination;
     setOrigin(prevDest);
     setDestination(prevOrig);
-    if (prevOrig && prevDest) {
-      runRouteSearch({ orig: prevDest, dest: prevOrig });
-    }
+    if (prevOrig && prevDest) runRouteSearch({ orig: prevDest, dest: prevOrig });
   };
 
   const handleRankingToggle = (mode) => {
     setRankingMode(mode);
-    if (origin && destination) {
-      runRouteSearch({
-        orig: origin,
-        dest: destination,
-        pref: mode,
-        night: nightMode,
-      });
-    }
+    if (origin && destination) runRouteSearch({ orig: origin, dest: destination, pref: mode, night: nightMode });
   };
 
   const handleNightToggle = () => {
     const next = !nightMode;
     setNightMode(next);
-    if (origin && destination) {
-      runRouteSearch({
-        orig: origin,
-        dest: destination,
-        pref: rankingMode,
-        night: next,
-      });
-    }
+    if (origin && destination) runRouteSearch({ orig: origin, dest: destination, pref: rankingMode, night: next });
   };
 
   const handleShareWalk = async (route) => {
     const obs = route.street_observation || {};
     const label = obs.label || route.route_id;
-    const walkTime = obs.duration_text;
-    const condition = obs.observation || "Route checked on SafeGuard";
-    const fromName = origin?.name || "Start";
-    const toName = destination?.name || "Destination";
-    const message = `Walking ${label} (${walkTime}) from ${fromName} to ${toName} — ${condition}.`;
-
+    const message = `Walking ${label} (${obs.duration_text}) from ${origin?.name || "Start"} to ${destination?.name || "Destination"} — ${obs.observation || "Route checked on SafeGuard"}.`;
     if (navigator.share) {
-      try {
-        await navigator.share({ title: "My SafeGuard Walk", text: message });
-        return;
-      } catch {
-        // Fall through to clipboard copy
-      }
+      try { await navigator.share({ title: "My SafeGuard Walk", text: message }); return; } catch {}
     }
-    try {
-      await navigator.clipboard.writeText(message);
-      showToast("Walk summary copied — paste to share with family or friends.");
-    } catch {
-      showToast(message);
-    }
+    try { await navigator.clipboard.writeText(message); showToast("Walk summary copied — paste to share."); }
+    catch { showToast(message); }
   };
 
   const handleRequestMapPick = ({ pickFromMap, useCoords }) => {
-    if (useCoords) {
-      setPickedLocation(useCoords);
-      showToast("Current spot pinned.");
-      return;
-    }
-    if (pickFromMap) {
-      setReportModalOpen(false);
-      setPickLocationMode(true);
-    }
+    if (useCoords) { setPickedLocation(useCoords); showToast("Current spot pinned."); return; }
+    if (pickFromMap) { setReportModalOpen(false); setPickLocationMode(true); }
   };
 
   const handleMapPick = (coords) => {
@@ -544,78 +432,44 @@ export default function App() {
     await submitReport(payload);
     routeCacheRef.current.clear();
     await refreshReports();
-    showToast("Thank you — your observation was submitted for moderator review.");
+    // Refresh rewards after submission
+    if (clerkUser?.id) {
+      fetchMyRewards(clerkUser.id).then(setUserStats).catch(() => {});
+    }
+    const pts = 10 + (payload.image_data ? 15 : 0);
+    showToast(`Thank you! Your report was submitted. ${clerkUser ? `🎯 +${pts} pts earned!` : "It will be reviewed by a moderator."}`);
   };
 
   const pendingVerificationRef = useRef(null);
 
-  const navigateTo = useCallback(
-    async (targetPath) => {
-      if (window.location.pathname !== targetPath) {
-        window.history.pushState({}, "", targetPath);
+  const navigateTo = useCallback(async (targetPath) => {
+    if (window.location.pathname !== targetPath) window.history.pushState({}, "", targetPath);
+    setPathname(targetPath);
+    if (targetPath === "/") {
+      routeCacheRef.current.clear();
+      await refreshReports();
+      let pendingEvent = pendingVerificationRef.current;
+      if (!pendingEvent) {
+        try { const raw = sessionStorage.getItem("safeguard_last_verification_event"); if (raw) pendingEvent = JSON.parse(raw); } catch {}
       }
-      setPathname(targetPath);
-
-      if (targetPath === "/") {
-        routeCacheRef.current.clear();
-        await refreshReports();
-        let pendingEvent = pendingVerificationRef.current;
-        if (!pendingEvent) {
-          try {
-            const raw = sessionStorage.getItem("safeguard_last_verification_event");
-            if (raw) pendingEvent = JSON.parse(raw);
-          } catch {
-            pendingEvent = null;
-          }
+      if (pendingEvent) {
+        pendingVerificationRef.current = null;
+        sessionStorage.removeItem("safeguard_last_verification_event");
+        const prevRoutesSnapshot = [...routes];
+        const exactCurrent = prevRoutesSnapshot.map((r) => ({ route_id: r.route_id, distance_km: r.distance_km, duration_minutes: r.duration_minutes, coordinates: r.coordinates }));
+        const refreshed = origin && destination
+          ? await runRouteSearch({ orig: origin, dest: destination, pref: rankingMode, night: nightMode, exactRoutes: exactCurrent.length > 0 ? exactCurrent : null, bypassCache: true })
+          : null;
+        if (refreshed && prevRoutesSnapshot.length > 0) {
+          const changedIds = refreshed
+            .filter((nextR) => { const oldR = prevRoutesSnapshot.find((o) => o.route_id === nextR.route_id); return !oldR || oldR.safety_score !== nextR.safety_score || oldR.street_observation?.observation !== nextR.street_observation?.observation; })
+            .map((r) => r.route_id);
+          setHighlightedRouteIds(changedIds);
         }
-        if (pendingEvent) {
-          pendingVerificationRef.current = null;
-          sessionStorage.removeItem("safeguard_last_verification_event");
-
-          const prevRoutesSnapshot = [...routes];
-          const exactCurrent = prevRoutesSnapshot.map((r) => ({
-            route_id: r.route_id,
-            distance_km: r.distance_km,
-            duration_minutes: r.duration_minutes,
-            coordinates: r.coordinates,
-          }));
-          const refreshed =
-            origin && destination
-              ? await runRouteSearch({
-                  orig: origin,
-                  dest: destination,
-                  pref: rankingMode,
-                  night: nightMode,
-                  exactRoutes: exactCurrent.length > 0 ? exactCurrent : null,
-                  bypassCache: true,
-                })
-              : null;
-
-          if (refreshed && prevRoutesSnapshot.length > 0) {
-            const changedIds = refreshed
-              .filter((nextR) => {
-                const oldR = prevRoutesSnapshot.find((o) => o.route_id === nextR.route_id);
-                if (!oldR) return true;
-                return (
-                  oldR.safety_score !== nextR.safety_score ||
-                  oldR.street_observation?.observation !== nextR.street_observation?.observation
-                );
-              })
-              .map((r) => r.route_id);
-            setHighlightedRouteIds(changedIds);
-          }
-
-          if (pendingEvent.summary) {
-            setVerificationBanner({
-              summary: pendingEvent.summary,
-              isNewlyVerified: Boolean(pendingEvent.is_newly_verified),
-            });
-          }
-        }
+        if (pendingEvent.summary) setVerificationBanner({ summary: pendingEvent.summary, isNewlyVerified: Boolean(pendingEvent.is_newly_verified) });
       }
-    },
-    [refreshReports, routes, origin, destination, rankingMode, nightMode, runRouteSearch]
-  );
+    }
+  }, [refreshReports, routes, origin, destination, rankingMode, nightMode, runRouteSearch]);
 
   if (isAdminRoute) {
     return (
@@ -623,9 +477,7 @@ export default function App() {
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
         onNavigateHome={() => navigateTo("/")}
-        onVerificationEvent={(evt) => {
-          pendingVerificationRef.current = evt;
-        }}
+        onVerificationEvent={(evt) => { pendingVerificationRef.current = evt; }}
       />
     );
   }
@@ -647,7 +499,7 @@ export default function App() {
         onRecenterOrigin={handleRecenterOrigin}
       />
 
-      {/* Google Maps-style Left Navigation Rail */}
+      {/* ── Left Navigation Rail ── */}
       <aside className="gmaps-rail" aria-label="Primary navigation">
         <button
           type="button"
@@ -696,6 +548,17 @@ export default function App() {
           <span>Report</span>
         </button>
 
+        {/* Leaderboard rail button */}
+        <button
+          type="button"
+          className={`rail-item ${leaderboardOpen ? "active" : ""}`}
+          onClick={() => setLeaderboardOpen(true)}
+          title="Leaderboard & Rewards"
+        >
+          <Trophy size={18} />
+          <span>Rewards</span>
+        </button>
+
         <div className="rail-spacer" />
 
         <button
@@ -709,7 +572,7 @@ export default function App() {
         </button>
       </aside>
 
-      {/* Top-Right Floating Controls (Google Maps Pill Style) */}
+      {/* ── Top-Right Floating Controls ── */}
       <div className="gmaps-top-actions">
         <button
           type="button"
@@ -736,23 +599,17 @@ export default function App() {
           Report Spot
         </button>
 
-        <button
-          type="button"
-          className="avatar-btn"
-          aria-label="Open Moderator Portal"
-          title="Moderator Portal"
-          onClick={() => navigateTo("/admin")}
-        >
-          A
-        </button>
+        {/* Auth button (Clerk or leaderboard trophy) */}
+        <AuthButton
+          clerkEnabled={clerkEnabled}
+          userStats={userStats}
+          onShowLeaderboard={() => setLeaderboardOpen(true)}
+        />
       </div>
 
       {/* Pick-on-map helper banner */}
       {pickLocationMode && (
-        <div
-          className="toast-bar"
-          style={{ top: 72, bottom: "auto", right: 16, display: "flex", alignItems: "center", gap: 10 }}
-        >
+        <div className="toast-bar" style={{ top: 72, bottom: "auto", right: 16, display: "flex", alignItems: "center", gap: 10 }}>
           <MapPin size={16} style={{ color: "var(--coral)" }} />
           <span>Tap anywhere on the map to pin the spot</span>
           <button
@@ -760,17 +617,14 @@ export default function App() {
             className="icon-btn"
             style={{ width: 28, height: 28 }}
             aria-label="Cancel map pick"
-            onClick={() => {
-              setPickLocationMode(false);
-              setReportModalOpen(true);
-            }}
+            onClick={() => { setPickLocationMode(false); setReportModalOpen(true); }}
           >
             <X size={14} />
           </button>
         </div>
       )}
 
-      {/* Top-Left Google Maps Floating Search Pill + Expandable Directions Panel */}
+      {/* ── Companion Panel (top-left search + directions) ── */}
       <main className="companion-panel">
         {!directionsOpen ? (
           <div className="gmaps-search-pill">
@@ -863,55 +717,39 @@ export default function App() {
 
             <div className="planner-controls">
               <div className="segmented" role="group" aria-label="Route preference">
-                <button
-                  type="button"
-                  className={rankingMode === "safest" ? "active" : ""}
-                  onClick={() => handleRankingToggle("safest")}
-                >
+                <button type="button" className={rankingMode === "safest" ? "active" : ""} onClick={() => handleRankingToggle("safest")}>
                   Safer for Night
                 </button>
-                <button
-                  type="button"
-                  className={rankingMode === "fastest" ? "active" : ""}
-                  onClick={() => handleRankingToggle("fastest")}
-                >
+                <button type="button" className={rankingMode === "fastest" ? "active" : ""} onClick={() => handleRankingToggle("fastest")}>
                   Fastest
                 </button>
               </div>
-
               <button
                 type="button"
                 className="pill-btn primary"
                 disabled={!origin || !destination || loadingRoutes}
-                onClick={() =>
-                  runRouteSearch({
-                    orig: origin,
-                    dest: destination,
-                  })
-                }
+                onClick={() => runRouteSearch({ orig: origin, dest: destination })}
               >
                 {loadingRoutes ? "Routing..." : "Go"}
               </button>
             </div>
+
+            {/* Rewards bar in directions panel when signed in */}
+            {userStats && (
+              <RewardsBar stats={userStats} onOpenLeaderboard={() => setLeaderboardOpen(true)} />
+            )}
           </section>
         )}
 
-        {/* Saved Presets or Recents Flyout from Left Rail */}
+        {/* Saved presets flyout */}
         {railPanel === "saved" && presets.length > 0 && (
           <section className="glass-card rail-flyout" aria-label="Saved safe walks">
             <div className="rail-flyout-head">
               <strong>Saved Safe Walks</strong>
-              <button type="button" className="input-clear-btn" onClick={() => setRailPanel(null)}>
-                <X size={14} />
-              </button>
+              <button type="button" className="input-clear-btn" onClick={() => setRailPanel(null)}><X size={14} /></button>
             </div>
             {presets.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                className="suggestion-item"
-                onClick={() => handleSelectPreset(p)}
-              >
+              <button key={p.id} type="button" className="suggestion-item" onClick={() => handleSelectPreset(p)}>
                 <span className="suggestion-name">{p.title}</span>
                 <span className="suggestion-sub">{p.city} · {p.subtitle}</span>
               </button>
@@ -919,18 +757,15 @@ export default function App() {
           </section>
         )}
 
+        {/* Recents flyout */}
         {railPanel === "recents" && (
           <section className="glass-card rail-flyout" aria-label="Recent directions">
             <div className="rail-flyout-head">
               <strong>Recent Routes</strong>
-              <button type="button" className="input-clear-btn" onClick={() => setRailPanel(null)}>
-                <X size={14} />
-              </button>
+              <button type="button" className="input-clear-btn" onClick={() => setRailPanel(null)}><X size={14} /></button>
             </div>
             {recentRoutes.length === 0 ? (
-              <p className="suggestion-sub" style={{ margin: "6px 4px" }}>
-                No recent searches yet. Pick a destination to start.
-              </p>
+              <p className="suggestion-sub" style={{ margin: "6px 4px" }}>No recent searches yet. Pick a destination to start.</p>
             ) : (
               recentRoutes.map((item) => (
                 <button
@@ -946,35 +781,28 @@ export default function App() {
                     runRouteSearch({ orig: item.origin, dest: item.destination });
                   }}
                 >
-                  <span className="suggestion-name">
-                    {item.origin.name} → {item.destination.name}
-                  </span>
+                  <span className="suggestion-name">{item.origin.name} → {item.destination.name}</span>
                 </button>
               ))
             )}
           </section>
         )}
 
-        {/* Trade-Off Route Cards */}
+        {/* Route cards */}
         {(routes.length > 0 || routeError || verificationBanner) && (
           <section className="results-list scroll-pane" aria-label="Route choices">
             {verificationBanner && (
               <div className="verified-banner" role="status">
                 <div>
                   <div className="verified-banner-text">{verificationBanner.summary}</div>
-                  <div className="verified-banner-sub">
-                    Route cards updated · Reporter identity kept private
-                  </div>
+                  <div className="verified-banner-sub">Route cards updated · Reporter identity kept private</div>
                 </div>
                 <button
                   type="button"
                   className="icon-btn"
                   style={{ width: 28, height: 28, flexShrink: 0 }}
                   aria-label="Dismiss update notice"
-                  onClick={() => {
-                    setVerificationBanner(null);
-                    setHighlightedRouteIds([]);
-                  }}
+                  onClick={() => { setVerificationBanner(null); setHighlightedRouteIds([]); }}
                 >
                   <X size={14} />
                 </button>
@@ -1002,14 +830,7 @@ export default function App() {
             {routes.length > 0 && (
               <div className="privacy-note">
                 Walking directions by OSRM · Verified community checks ·{" "}
-                <a
-                  href="/admin"
-                  className="footer-mod-link"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigateTo("/admin");
-                  }}
-                >
+                <a href="/admin" className="footer-mod-link" onClick={(e) => { e.preventDefault(); navigateTo("/admin"); }}>
                   Moderator Portal
                 </a>
               </div>
@@ -1018,7 +839,7 @@ export default function App() {
         )}
       </main>
 
-      {/* Bottom-Left Google Maps-style Layers Card */}
+      {/* Bottom-Left Layers Card */}
       <button
         type="button"
         className={`gmaps-layers-card ${theme === "dark" ? "night" : "day"}`}
@@ -1035,14 +856,25 @@ export default function App() {
         </span>
       </button>
 
+      {/* Report modal */}
       <ReportModal
         isOpen={reportModalOpen}
         onClose={() => setReportModalOpen(false)}
         pickedLocation={pickedLocation}
         onRequestMapPick={handleRequestMapPick}
         onSubmit={handleSubmitReport}
+        clerkUser={clerkUser}
       />
 
+      {/* Leaderboard modal */}
+      <Leaderboard
+        isOpen={leaderboardOpen}
+        onClose={() => setLeaderboardOpen(false)}
+        clerkUserId={clerkUser?.id || null}
+        clerkEnabled={clerkEnabled}
+      />
+
+      {/* Toast */}
       {toast && (
         <div className="toast-bar" role="status" aria-live="polite">
           {toast}

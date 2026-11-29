@@ -4,7 +4,10 @@ Orchestrates validation, AI classification, duplicate detection, persistence,
 and summary aggregation for community incident reporting.
 """
 
+import base64
 import logging
+import os
+import re
 from typing import Dict, Any, List, Optional, Tuple
 
 from src.models.community_report import (
@@ -75,6 +78,12 @@ class CommunityReportService:
         ):
             effective_category = clf_result.suggested_category
 
+        # Optional photo attachment (base64 data URI)
+        image_url: Optional[str] = None
+        raw_image = payload.get("image_data")
+        if isinstance(raw_image, str) and raw_image.strip():
+            image_url = self._save_report_image(raw_image.strip())
+
         # Step 4: Construct candidate report object
         report = CommunityReport(
             report_id=CommunityReport.generate_id(),
@@ -87,6 +96,7 @@ class CommunityReportService:
             review_status=ReviewStatus.PENDING,
             severity=sanitized_data.get("severity", 1),
             classification_result=clf_result,
+            image_url=image_url,
         )
 
         # Step 5: Duplicate detection against existing reports
@@ -114,6 +124,32 @@ class CommunityReportService:
 
         return stored_report, submission_meta
 
+    _IMAGE_DATA_RE = re.compile(r"^data:image/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=\s]+)$", re.IGNORECASE)
+    _MAX_IMAGE_BYTES = 1500 * 1024
+
+    def _save_report_image(self, data_uri: str) -> str:
+        """Validates a base64 image data URI and writes it to data/uploads/."""
+        match = self._IMAGE_DATA_RE.match(data_uri)
+        if not match:
+            raise ReportValidationError(["Attached image must be a valid JPEG, PNG, or WebP file."])
+        ext = match.group(1).lower()
+        if ext == "jpeg":
+            ext = "jpg"
+        try:
+            raw_bytes = base64.b64decode(match.group(2), validate=True)
+        except Exception:
+            raise ReportValidationError(["Attached image is corrupted or invalid base64."])
+        if len(raw_bytes) == 0 or len(raw_bytes) > self._MAX_IMAGE_BYTES:
+            raise ReportValidationError(["Attached image must be smaller than 1.5 MB."])
+
+        uploads_dir = os.environ.get("SAFEGUARD_UPLOADS_DIR") or "data/uploads"
+        os.makedirs(uploads_dir, exist_ok=True)
+        filename = f"{CommunityReport.generate_id()}.{ext}"
+        dest_path = os.path.join(uploads_dir, filename)
+        with open(dest_path, "wb") as f:
+            f.write(raw_bytes)
+        return f"/api/uploads/{filename}"
+
     def get_public_reports(
         self,
         status: Optional[str] = None,
@@ -134,6 +170,33 @@ class CommunityReportService:
             time_window=time_window,
             since_iso=since_iso
         )
+
+    def get_admin_reports(
+        self,
+        status: Optional[str] = None,
+        category: Optional[str] = None,
+        lat: Optional[float] = None,
+        lon: Optional[float] = None,
+        radius_km: Optional[float] = None,
+        time_window: Optional[str] = None,
+        since_iso: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        """Retrieves moderator reports including attached evidence photo URLs."""
+        rows = self.store.list_reports(
+            status=status,
+            category=category,
+            lat=lat,
+            lon=lon,
+            radius_km=radius_km,
+            time_window=time_window,
+            since_iso=since_iso
+        )
+        out = []
+        for r in rows:
+            d = r.to_public_dict()
+            d["image_url"] = r.image_url
+            out.append(d)
+        return out
 
     def get_report(self, report_id: str) -> Optional[Dict[str, Any]]:
         """Retrieves a single public-sanitized report by ID."""

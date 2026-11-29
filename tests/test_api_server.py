@@ -162,6 +162,20 @@ class TestAPIServer(unittest.TestCase):
         self.assertIn("routes", payload)
         self.assertIn("disclaimer", payload)
 
+    def test_compare_with_no_coverage_keeps_only_fastest(self):
+        route = {"route_id": "remote", "duration_minutes": 8, "distance_km": 2,
+                 "coordinates": [{"latitude": 0, "longitude": 0}]}
+        handler = self._create_handler("POST", "/api/routes/compare", body={"routes": [route]})
+        handler.do_POST()
+        handler.send_response.assert_called_with(200)
+        response = json.loads(handler.wfile.getvalue())
+        self.assertEqual(response["recommendations"], {
+            "fastest_route_id": "remote", "safest_route_id": None, "balanced_route_id": None})
+        item = response["routes"][0]
+        self.assertEqual(item["tags"], ["fastest"])
+        self.assertIsNone(item["rankings"]["balanced_score"])
+        self.assertIn("Insufficient", item["message"])
+
     def test_calculate_routes_post_trailing_slash(self):
         req_body = {
             "origin": {"latitude": 12.9716, "longitude": 77.5946},

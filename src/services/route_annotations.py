@@ -26,7 +26,7 @@ from src.processing.route_processing import find_minimum_distance_to_route, filt
 
 ROUTE_LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 DEFAULT_OBSERVATION = "Lighting unknown."
-NEARBY_RADIUS_KM = 1.0  # match SafetyEngine buffer
+NEARBY_RADIUS_KM = 0.15  # match SafetyEngine buffer
 
 # Categories whose reports describe street-condition observations
 _CONDITION_CATEGORIES = {
@@ -195,7 +195,7 @@ def find_nearest_help_spot(
             best_dist_km = d_km
             best_row = row
 
-    if best_row is None or best_dist_km == float("inf"):
+    if best_row is None or best_dist_km > 1.0:
         return None
 
     distance_m = int(round(best_dist_km * 1000))
@@ -209,7 +209,7 @@ def find_nearest_help_spot(
         "distance_m": distance_m,
         "latitude": float(best_row["latitude"]),
         "longitude": float(best_row["longitude"]),
-        "label": f"{name} · {dist_text} away",
+        "label": f"{name} · {dist_text} from path",
     }
 
 

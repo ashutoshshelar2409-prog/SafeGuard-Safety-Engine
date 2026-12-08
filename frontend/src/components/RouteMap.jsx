@@ -151,6 +151,19 @@ export default function RouteMap({
         if (onSelectRoute) onSelectRoute(route.route_id);
       });
 
+      if (isSelected) {
+        const labels = {
+          lighting: "Mapped lighting tag",
+          infrastructure: "Mapped road or footway",
+          crime: "Historical incident at this station",
+        };
+        for (const point of route.evidence?.map_points || []) {
+          L.circleMarker([point.latitude, point.longitude], {
+            radius: 5, color: "#453576", fillColor: "#d4c7ff", fillOpacity: 1, weight: 2,
+          }).bindPopup(popup(labels[point.factor], "Nearby route evidence. Current conditions unknown."))
+            .addTo(markerLayer);
+        }
+      }
       // Nearest help spot pin for the active route
       const help = route.street_observation?.nearest_help_spot;
       if (isSelected && help && help.latitude && help.longitude) {

@@ -79,7 +79,7 @@ class TestSafetyEngineAdapter(unittest.TestCase):
         )
         result = self.adapter.analyze_route(remote_route)
         self.assertEqual(result["data_coverage"], "sparse")
-        self.assertIn("fallback", result["message"].lower())
+        self.assertIn("unavailable", result["message"].lower())
         self.assertIn("disclaimer", result)
 
 

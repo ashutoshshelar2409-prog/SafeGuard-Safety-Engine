@@ -169,6 +169,13 @@ class OSRMProvider(RoutingProvider):
                 raw_bytes = response.read()
                 data = json.loads(raw_bytes.decode("utf-8"))
         except urllib.error.HTTPError as exc:
+            if exc.code == 400:
+                try:
+                    error_code = json.loads(exc.read()).get("code")
+                except (ValueError, AttributeError):
+                    error_code = None
+                if error_code in {"NoRoute", "NoSegment"}:
+                    raise NoRouteFoundError("No walkable connection found.") from exc
             raise RoutingAPIError(f"OSRM HTTP error {exc.code}: {exc.reason}") from exc
         except (urllib.error.URLError, TimeoutError) as exc:
             raise RoutingConnectionError(
@@ -178,7 +185,7 @@ class OSRMProvider(RoutingProvider):
             raise RoutingAPIError(f"Invalid JSON response received from OSRM: {exc}") from exc
 
         code = data.get("code")
-        if code == "NoRoute":
+        if code in {"NoRoute", "NoSegment"}:
             raise NoRouteFoundError("No road route could be found between origin and destination.")
         if code != "Ok":
             message = data.get("message", code)

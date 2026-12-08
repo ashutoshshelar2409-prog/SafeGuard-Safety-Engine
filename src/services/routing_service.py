@@ -10,6 +10,7 @@ import threading
 import time
 from typing import Dict, Any, List, Optional, Tuple, Union
 
+from src.services.places_service import in_bengaluru
 from src.models.route import Route
 from src.models.route_request import Coordinate, RouteRequest, EvaluatedRoute
 from src.providers.routing_provider import RoutingProvider, OSRMProvider
@@ -50,6 +51,7 @@ class RoutingService:
         self.walking_provider = provider or OSRMProvider(
             base_url=os.environ.get("OSRM_WALKING_BASE_URL") or "https://routing.openstreetmap.de/routed-foot",
             supported_profiles=["walking", "foot"],
+            timeout_seconds=12,
         )
         self.adapter = adapter or SafetyEngineAdapter(data_dir=data_dir)
         self.ranking_service = ranking_service or RouteRankingService()
@@ -77,7 +79,7 @@ class RoutingService:
         elif has_supported:
             level, label = "medium", "Curated data (observation date unknown)" if freshness_status == "unknown" else "Partial or older data coverage"
         else:
-            level, label = "low", "Limited coverage · Baseline estimate"
+            level, label = "low", "Limited evidence along this walk"
 
         return {
             "level": level,
@@ -141,6 +143,8 @@ class RoutingService:
 
         # Step 2: Fetch real routes from provider (with short-lived geometry cache)
         walking = request.profile in ("walking", "foot")
+        if walking and not all(in_bengaluru(point.latitude, point.longitude) for point in (request.origin, request.destination)):
+            raise ValueError("Walking directions cover Bengaluru only. Choose both places within Bengaluru.")
         provider = self.walking_provider if walking else self.provider
         routes = self._get_routes_fast(provider, request)
         if not routes:
@@ -161,6 +165,7 @@ class RoutingService:
                 weights=safety_output.get("weights", {}),
                 status=safety_output.get("status", "success"),
                 message=safety_output.get("message", ""),
+                evidence=safety_output.get("evidence", {}),
                 data_coverage=safety_output.get("data_coverage", "sparse")
             )
             evaluated_routes.append(evaluated)
@@ -245,6 +250,7 @@ class RoutingService:
                 weights=safety_output.get("weights", {}),
                 status=safety_output.get("status", "success"),
                 message=safety_output.get("message", ""),
+                evidence=safety_output.get("evidence", {}),
                 data_coverage=safety_output.get("data_coverage", "sparse")
             )
             evaluated_routes.append(evaluated)

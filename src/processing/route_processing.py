@@ -165,3 +165,38 @@ def filter_reports_near_route(
     Filters community report JSON objects that fall within `radius_km` of the route.
     """
     return filter_data_near_route(route_coords, reports, radius_km=radius_km)
+
+
+def route_evidence(coordinates, observations, radius_km):
+    """Estimate length coverage at midpoints spaced at most 75 metres apart."""
+    core = {"lighting", "crime", "infrastructure"}
+    points = {}
+    for factor, rows in observations.items():
+        records = rows.to_dict("records") if hasattr(rows, "to_dict") else rows
+        points[factor] = {(float(r["latitude"]), float(r["longitude"])) for r in records}
+    lengths = dict.fromkeys(points, 0.0)
+    supported = total = 0.0
+    for start, end in zip(coordinates, coordinates[1:]):
+        lat, lon = start["latitude"], start["longitude"]
+        dy, dx = end["latitude"] - lat, end["longitude"] - lon
+        length = haversine_distance(lat, lon, end["latitude"], end["longitude"])
+        steps = max(1, math.ceil(length / 0.075))
+        for step in range(steps):
+            t = (step + 0.5) / steps
+            matched = {factor for factor, locations in points.items()
+                       if any(haversine_distance(lat + t * dy, lon + t * dx, y, x) <= radius_km
+                              for y, x in locations)}
+            for factor in matched:
+                lengths[factor] += length / steps
+            if len(core & matched) >= 2:
+                supported += length / steps
+        total += length
+    return {"radius_m": int(radius_km * 1000),
+            "supported_percent": round(100 * supported / total, 2) if total else 0,
+            "eligible": total > 0 and supported >= total / 2,
+            "map_points": [{"factor": factor, "latitude": lat, "longitude": lon}
+                           for factor in ("lighting", "crime", "infrastructure")
+                           for lat, lon in sorted(points.get(factor, ()))],
+            "factors": {k: {"sites": len(points[k]),
+                            "percent": round(100 * v / total, 1) if total else 0}
+                        for k, v in lengths.items()}}

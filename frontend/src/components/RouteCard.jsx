@@ -36,10 +36,10 @@ function getObservationTone(text) {
 
 function friendlyFactorName(key) {
   const map = {
-    lighting: "Streetlights",
-    crime: "Area history",
+    lighting: "Mapped lighting",
+    crime: "Reported incidents",
     emergency_access: "Help nearby",
-    infrastructure: "Walkway quality",
+    infrastructure: "Mapped road or footway",
     community: "Verified checks",
   };
   return map[key] || key;
@@ -70,6 +70,7 @@ export default function RouteCard({
   const gap = runnerUp ? route.safety_score - runnerUp.safety_score : 0;
   let explanation = "";
   if (route.data_coverage === "sparse") explanation = route.message;
+  else if (!runnerUp && alternatives.length > 1) explanation = "Too little evidence on the other walks to compare safety.";
   else if (isSafest && !runnerUp) explanation = "Only walking route with sufficient local data.";
   else if (isSafest && gap < 1) explanation = "Similar safety scores across the top two routes.";
   else if (isSafest) explanation = `Safety score ${route.safety_score}/100 versus ${runnerUp.safety_score}/100 for the next route.`;
@@ -105,6 +106,8 @@ export default function RouteCard({
         ) : null}
       </div>
 
+      {route.evidence?.factors && <p>{route.evidence.supported_percent}% of this walk has two mapped indicators within {route.evidence.radius_m} m.</p>}
+      {route.data_coverage === "supported" && <p>Indicator score {route.safety_score}/100</p>}
       {explanation && <p>{explanation}</p>}
       <p className={`route-observation ${tone}`}>
         {tone === "warn" ? (
@@ -128,7 +131,7 @@ export default function RouteCard({
           <span className="meta-chip">{helpSpot.label}</span>
         )}
         <span className="meta-chip">{route.distance_km.toFixed(1)} km</span>
-        {confidence?.label && (
+        {confidence?.label && route.data_coverage === "supported" && (
           <span
             className="meta-chip"
             title={`Dataset status: ${confidence.freshness_status || "unknown"}`}
@@ -149,19 +152,14 @@ export default function RouteCard({
       <div className="route-card-actions" onClick={(e) => e.stopPropagation()}>
         <details className="why-details">
           <summary>Why this path?</summary>
+          <p>Coverage estimates proximity to mapped locations. Lighting operation, pavement condition and facility hours are unknown.</p>
           <div className="factor-bars">
-            {Object.entries(route.breakdown || {}).map(([key, score]) => (
+            {Object.entries(route.evidence?.factors || {}).map(([key, factor]) => (
               <div className="factor-row" key={key}>
-                <div className="factor-row-head">
-                  <span>{friendlyFactorName(key)}</span>
-                  <span>{Math.round(score)}/100</span>
-                </div>
-                <div className="factor-track">
-                  <div
-                    className="factor-fill"
-                    style={{ width: `${Math.max(4, Math.min(100, Number(score)))}%` }}
-                  />
-                </div>
+                <strong>{friendlyFactorName(key)}</strong>
+                <span> · {factor.sites} mapped locations · {factor.percent}% of walk</span>
+                {route.data_coverage === "supported" && factor.sites > 0 &&
+                  <span> · {Math.round(route.weights[key] * 100)}% weight · {Math.round(route.breakdown[key])}/100</span>}
               </div>
             ))}
           </div>

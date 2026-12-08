@@ -1,5 +1,7 @@
-area,latitude,longitude,road_condition,pedestrian_access
-Bengaluru,12.9716,77.5946,good,yes
-Bengaluru,12.9750,77.5980,bad,no
-Mumbai,19.0760,72.8777,moderate,yes
-Delhi,28.7041,77.1025,good,yes
+"area","latitude","longitude","road_condition","pedestrian_access"
+"Bengaluru - Kasturba Road","12.974963","77.596994","80","85"
+"Bengaluru - Cubbon Park footway","12.976488","77.594457","80","85"
+"Bengaluru - Cubbon Park compacted footway","12.977141","77.593454","70","85"
+"Bengaluru - Queen's Road","12.981424","77.597127","80","85"
+"Bengaluru - Infantry Road","12.981796","77.599860","80","85"
+"Bengaluru - Saint Mark's Road","12.974234","77.601461","80","85"

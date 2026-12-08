@@ -1,0 +1,31 @@
+{
+  "datasets": {
+    "lighting": {
+      "last_updated": null,
+      "observed_at": null,
+      "last_successful_fetch": null,
+      "record_count": 0,
+      "source": "no_verified_records",
+      "status": "empty"
+    },
+    "emergency_services": {
+      "last_updated": null,
+      "last_successful_fetch": null,
+      "observed_at": null,
+      "record_count": 4,
+      "source": "wikidata_and_openstreetmap",
+      "status": "loaded"
+    },
+    "infrastructure": {
+      "last_updated": null,
+      "observed_at": null,
+      "last_successful_fetch": null,
+      "record_count": 6,
+      "source": "openstreetmap_and_referenced_sources",
+      "status": "loaded"
+    }
+  },
+  "last_sync_attempt": null,
+  "last_sync_status": "idle",
+  "last_errors": []
+}

@@ -66,20 +66,29 @@ function PlaceAutocomplete({
     return () => document.removeEventListener("pointerdown", handleOutside);
   }, []);
 
-  const loadSuggestions = async (q) => {
+  const [searchStatus, setSearchStatus] = useState("");
+  const searchId = useRef(0);
+  const loadSuggestions = async (q, remote = false) => {
+    const id = ++searchId.current;
+    setSearchStatus("Searching Bengaluru…");
     const key = (q || "").trim().toLowerCase();
-    if (placeCache.has(key)) { setSuggestions(placeCache.get(key)); return; }
+    if (!remote && placeCache.has(key)) { setSuggestions(placeCache.get(key)); setSearchStatus(""); return; }
     try {
-      const data = await searchPlaces(q);
+      const data = await searchPlaces(q, remote);
+      if (id !== searchId.current) return;
       const places = data.places || [];
       if (placeCache.size > 100) placeCache.clear();
-      placeCache.set(key, places);
+      if (!remote && places.length) placeCache.set(key, places);
+      setSearchStatus(places.length ? "" : "No Bengaluru matches. Check the spelling or choose another local landmark.");
       setSuggestions(places);
-    } catch { setSuggestions([]); }
+    } catch (error) { if (id === searchId.current) { if (!remote) setSuggestions([]); setSearchStatus(error.message); } }
   };
 
   const handleChange = (e) => {
     const next = e.target.value;
+    ++searchId.current;
+    setSuggestions([]);
+    setSearchStatus("Searching Bengaluru…");
     setText(next);
     if (onEdit) onEdit();
     setOpen(true);
@@ -111,8 +120,10 @@ function PlaceAutocomplete({
         )}
       </div>
 
-      {open && (suggestions.length > 0 || (allowUseMyLocation && liveGps)) && (
+      {open && (
         <div className="place-suggestions scroll-pane" role="listbox" aria-label={`${label} suggestions`}>
+          {searchStatus && <div role="status" className="suggestion-item">{searchStatus}</div>}
+          {text.trim() && <button type="button" className="suggestion-item" onClick={() => { clearTimeout(timerRef.current); loadSuggestions(text, true); }}>Search Bengaluru on OpenStreetMap</button>}
           {allowUseMyLocation && liveGps && (
             <button
               type="button"
@@ -140,7 +151,7 @@ function PlaceAutocomplete({
               onClick={() => { setText(place.name); setOpen(false); onSelectPlace(place); }}
             >
               <span className="suggestion-name">{place.name}</span>
-              <span className="suggestion-sub">{[place.area, place.subtitle].filter(Boolean).join(" · ")}</span>
+              <span className="suggestion-sub">{[place.area, place.subtitle, place.latitude.toFixed(4) + ", " + place.longitude.toFixed(4)].filter(Boolean).join(" · ")}</span>
             </button>
           ))}
         </div>
@@ -161,7 +172,9 @@ export default function App({ clerkEnabled = false }) {
   const [destination, setDestination] = useState(null);
   const userEditedOriginRef = useRef(false);
 
-  const [directionsOpen, setDirectionsOpen] = useState(false);
+  const [directionsOpen, setDirectionsOpen] = useState(
+    () => new URLSearchParams(window.location.search).get("directions") === "1"
+  );
   const [railPanel, setRailPanel] = useState(null); // null | 'saved' | 'recents' | 'leaderboard'
   const [recentRoutes, setRecentRoutes] = useState(() => {
     try { return JSON.parse(localStorage.getItem("safeguard_recent_routes") || "[]"); }
@@ -229,7 +242,6 @@ export default function App({ clerkEnabled = false }) {
       .catch(() => setUserStats(null));
   }, [clerkEnabled, clerkUser]);
 
-  const routeCacheRef = useRef(new Map());
   const isAdminRoute = pathname === "/admin" || pathname.startsWith("/admin/");
 
   useEffect(() => {
@@ -269,23 +281,15 @@ export default function App({ clerkEnabled = false }) {
 
   const routeRequestId = useRef(0);
   const runRouteSearch = useCallback(
-    async ({ orig, dest, pref = rankingMode, night = nightMode, exactRoutes = null, bypassCache = false }) => {
+    async ({ orig, dest, pref = rankingMode, night = nightMode, exactRoutes = null }) => {
       if (!orig || !dest) return null;
       const oLat = Number(orig.latitude), oLon = Number(orig.longitude);
       const dLat = Number(dest.latitude), dLon = Number(dest.longitude);
       if (!Number.isFinite(oLat) || !Number.isFinite(oLon) || !Number.isFinite(dLat) || !Number.isFinite(dLon)) return null;
 
-      const cacheKey = `${oLat.toFixed(5)},${oLon.toFixed(5)}->${dLat.toFixed(5)},${dLon.toFixed(5)}|${pref}|${night}|${reports.length}`;
-      if (!exactRoutes && !bypassCache && routeCacheRef.current.has(cacheKey)) {
-        const cached = routeCacheRef.current.get(cacheKey);
-        setRoutes(cached);
-        setRouteError("");
-        if (cached.length > 0) setSelectedRouteId((p) => cached.some((r) => r.route_id === p) ? p : cached[0].route_id);
-        return cached;
-      }
-
       const id = ++routeRequestId.current;
       setLoadingRoutes(true);
+      setRoutes([]);
       setRouteError("");
       try {
         const data = exactRoutes
@@ -295,24 +299,22 @@ export default function App({ clerkEnabled = false }) {
         const nextRoutes = data.routes || [];
         setRouteConfidence(data.confidence || null);
         if (!exactRoutes) {
-          if (routeCacheRef.current.size > 40) routeCacheRef.current.clear();
-          routeCacheRef.current.set(cacheKey, nextRoutes);
           recordRecentRoute(orig, dest);
         }
         setRoutes(nextRoutes);
         if (nextRoutes.length > 0) setSelectedRouteId((p) => nextRoutes.some((r) => r.route_id === p) ? p : nextRoutes[0].route_id);
         return nextRoutes;
-      } catch {
+      } catch (error) {
         if (routeRequestId.current === id) {
           setRoutes([]);
-          setRouteError("Walking directions unavailable. Try another spot or retry.");
+          setRouteError(error.message === "Failed to fetch" ? "Cannot reach walking directions. Check your connection and retry." : error.message);
         }
         return null;
       } finally {
         if (routeRequestId.current === id) setLoadingRoutes(false);
       }
     },
-    [rankingMode, nightMode, reports.length, recordRecentRoute]
+    [rankingMode, nightMode, recordRecentRoute]
   );
 
   // Fast parallel boot
@@ -343,7 +345,6 @@ export default function App({ clerkEnabled = false }) {
     const handleLiveUpdate = (e) => {
       let payload = {};
       try { payload = JSON.parse(e.data || "{}"); } catch {}
-      routeCacheRef.current.clear();
       refreshReports();
       if (payload.summary) {
         setVerificationBanner({
@@ -353,7 +354,7 @@ export default function App({ clerkEnabled = false }) {
       }
       const { origin: o, destination: d, rankingMode: pref, nightMode: night, runRouteSearch: search } = activeRouteDepsRef.current;
       if (o && d && search) {
-        search({ orig: o, dest: d, pref, night, bypassCache: true });
+        search({ orig: o, dest: d, pref, night });
       }
     };
 
@@ -467,7 +468,6 @@ export default function App({ clerkEnabled = false }) {
 
   const handleSubmitReport = async (payload) => {
     await submitReport(payload);
-    routeCacheRef.current.clear();
     await refreshReports();
     // Refresh rewards after submission
     if (clerkUser?.id) {
@@ -483,7 +483,6 @@ export default function App({ clerkEnabled = false }) {
     if (window.location.pathname !== targetPath) window.history.pushState({}, "", targetPath);
     setPathname(targetPath);
     if (targetPath === "/") {
-      routeCacheRef.current.clear();
       await refreshReports();
       let pendingEvent = pendingVerificationRef.current;
       if (!pendingEvent) {
@@ -495,7 +494,7 @@ export default function App({ clerkEnabled = false }) {
         const prevRoutesSnapshot = [...routes];
         const exactCurrent = prevRoutesSnapshot.map((r) => ({ route_id: r.route_id, distance_km: r.distance_km, duration_minutes: r.duration_minutes, coordinates: r.coordinates }));
         const refreshed = origin && destination
-          ? await runRouteSearch({ orig: origin, dest: destination, pref: rankingMode, night: nightMode, exactRoutes: exactCurrent.length > 0 ? exactCurrent : null, bypassCache: true })
+          ? await runRouteSearch({ orig: origin, dest: destination, pref: rankingMode, night: nightMode, exactRoutes: exactCurrent.length > 0 ? exactCurrent : null })
           : null;
         if (refreshed && prevRoutesSnapshot.length > 0) {
           const changedIds = refreshed

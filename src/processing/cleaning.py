@@ -59,7 +59,7 @@ def clean_dataset(
                 continue
             
             # Row key for deduplication
-            row_key = tuple(item.get(c) for c in required_columns)
+            row_key = tuple(sorted(item.items()))
             if row_key in seen:
                 continue
 

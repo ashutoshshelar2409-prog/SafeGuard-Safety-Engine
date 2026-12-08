@@ -43,8 +43,11 @@ class TestNightModeAndPlaces(unittest.TestCase):
 
         self.assertFalse(day_res["night_mode"])
         self.assertTrue(night_res["night_mode"])
-        self.assertEqual(day_res["weights"], FACTOR_WEIGHTS)
-        self.assertEqual(night_res["weights"], NIGHT_FACTOR_WEIGHTS)
+        for result, base in [(day_res, FACTOR_WEIGHTS), (night_res, NIGHT_FACTOR_WEIGHTS)]:
+            observed = result["data_availability"]
+            total = sum(weight for factor, weight in base.items() if observed[factor])
+            for factor, weight in result["weights"].items():
+                self.assertAlmostEqual(weight, base[factor] / total if observed[factor] else 0)
 
     def test_nearest_help_spot_and_walking_duration(self):
         coords = [
@@ -73,15 +76,11 @@ class TestNightModeAndPlaces(unittest.TestCase):
         self.assertEqual(card["walking_duration_text"], "01:02:03")
         self.assertEqual(card["nearest_help_spot"]["name"], "Central Police Station")
 
-    def test_places_search_and_presets(self):
+    def test_places_search_has_no_synthetic_seed_data(self):
         matches = search_places("University", allow_remote=False)
-        self.assertTrue(any("University" in p["name"] for p in matches))
-
+        self.assertEqual(matches, [])
         presets = get_presets()
-        self.assertGreaterEqual(len(presets), 3)
-        self.assertIn("origin", presets[0])
-        self.assertIn("destination", presets[0])
-        self.assertIn("fallback_routes", presets[0])
+        self.assertEqual(presets, [])
 
     def test_api_places_and_night_mode_validation(self):
         route = Route(
@@ -112,7 +111,7 @@ class TestNightModeAndPlaces(unittest.TestCase):
         handler.do_GET()
         handler.send_response.assert_called_with(200)
         search_payload = json.loads(handler.wfile.getvalue().decode("utf-8"))
-        self.assertGreaterEqual(search_payload["count"], 1)
+        self.assertEqual(search_payload["count"], 0)
 
         # GET /api/places/presets
         handler2 = SafeGuardRequestHandler.__new__(SafeGuardRequestHandler)
@@ -127,7 +126,7 @@ class TestNightModeAndPlaces(unittest.TestCase):
         handler2.do_GET()
         handler2.send_response.assert_called_with(200)
         presets_payload = json.loads(handler2.wfile.getvalue().decode("utf-8"))
-        self.assertGreaterEqual(presets_payload["count"], 3)
+        self.assertEqual(presets_payload["count"], 0)
 
         # POST /api/routes/calculate with night_mode=True
         body_bytes = json.dumps({

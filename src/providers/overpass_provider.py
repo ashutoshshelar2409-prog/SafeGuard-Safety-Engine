@@ -29,9 +29,7 @@ DEFAULT_OVERPASS_URLS = (
 
 # Default city bounding boxes: (south, west, north, east)
 DEFAULT_CITY_BBOXES: Dict[str, Tuple[float, float, float, float]] = {
-    "Pune": (18.45, 73.78, 18.59, 73.95),
     "Bengaluru": (12.90, 77.52, 13.03, 77.66),
-    "Mumbai": (18.92, 72.80, 19.12, 72.92),
 }
 
 
@@ -72,9 +70,7 @@ def parse_lighting_elements(area: str, elements: List[Dict[str, Any]]) -> List[D
         if coords is None:
             continue
         tags = elem.get("tags") or {}
-        if tags.get("highway") == "street_lamp":
-            quality = 85.0
-        elif tags.get("lit") == "yes":
+        if tags.get("lit") == "yes":
             quality = 75.0
         elif tags.get("lit") == "limited":
             quality = 45.0
@@ -105,7 +101,7 @@ def parse_emergency_elements(area: str, elements: List[Dict[str, Any]]) -> List[
         amenity = (tags.get("amenity") or "").lower()
         if amenity in ("police",):
             svc_type = "police"
-        elif amenity in ("hospital", "clinic", "doctors"):
+        elif amenity in ("hospital",):
             svc_type = "hospital"
         elif amenity in ("fire_station",):
             svc_type = "fire_station"
@@ -261,8 +257,8 @@ class OverpassProvider:
         s, w, n, e = bbox
         return (
             f"[out:json][timeout:18];("
-            f'node["highway"="street_lamp"]({s},{w},{n},{e});'
-            f'way["lit"~"^(yes|no|limited)$"]({s},{w},{n},{e});'
+            f'node["highway"="street_lamp"]["lit"~"^(yes|no|limited)$"]({s},{w},{n},{e});'
+            f'way["highway"]["lit"~"^(yes|no|limited)$"]({s},{w},{n},{e});'
             f");out center {limit};"
         )
 
@@ -271,8 +267,8 @@ class OverpassProvider:
         s, w, n, e = bbox
         return (
             f"[out:json][timeout:18];("
-            f'node["amenity"~"^(police|hospital|clinic|fire_station)$"]({s},{w},{n},{e});'
-            f'way["amenity"~"^(police|hospital|clinic|fire_station)$"]({s},{w},{n},{e});'
+            f'node["amenity"~"^(police|hospital|fire_station)$"]({s},{w},{n},{e});'
+            f'way["amenity"~"^(police|hospital|fire_station)$"]({s},{w},{n},{e});'
             f");out center {limit};"
         )
 

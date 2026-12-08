@@ -1,5 +1,3 @@
-area,latitude,longitude,crime_type,crime_count
-Bengaluru,12.9716,77.5946,theft,12
-Bengaluru,12.9750,77.5980,assault,3
-Mumbai,19.0760,72.8777,burglary,5
-Delhi,28.7041,77.1025,robbery,7
+"area","latitude","longitude","crime_type","crime_count"
+"Bengaluru - Majestic Metro Station","12.975692","77.572836","attempted_theft","1"
+"Bengaluru - Krishnarajapuram Railway Station","13.000650","77.675330","theft","1"

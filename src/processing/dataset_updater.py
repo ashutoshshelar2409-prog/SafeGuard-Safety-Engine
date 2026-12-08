@@ -29,15 +29,15 @@ METADATA_FILENAME = "dataset_metadata.json"
 DATASET_SCHEMAS: Dict[str, Dict[str, Any]] = {
     "lighting": {
         "filename": "lighting.csv",
-        "columns": ["area", "latitude", "longitude", "lighting_quality"],
+        "columns": ["area", "latitude", "longitude", "lighting_quality", "osm_id"],
         "required": ["latitude", "longitude", "lighting_quality"],
         "numeric": ["latitude", "longitude", "lighting_quality"],
-        "defaults": {"area": "Unknown", "lighting_quality": 50.0},
+        "defaults": {"area": "Unknown"},
         "validator": validate_lighting_data,
     },
     "emergency_services": {
         "filename": "emergency_services.csv",
-        "columns": ["name", "type", "latitude", "longitude"],
+        "columns": ["name", "type", "latitude", "longitude", "osm_id"],
         "required": ["latitude", "longitude", "type"],
         "numeric": ["latitude", "longitude"],
         "defaults": {"name": "Emergency Facility"},
@@ -45,10 +45,10 @@ DATASET_SCHEMAS: Dict[str, Dict[str, Any]] = {
     },
     "infrastructure": {
         "filename": "infrastructure.csv",
-        "columns": ["area", "latitude", "longitude", "road_condition", "pedestrian_access"],
+        "columns": ["area", "latitude", "longitude", "road_condition", "pedestrian_access", "osm_id"],
         "required": ["latitude", "longitude", "road_condition", "pedestrian_access"],
         "numeric": ["latitude", "longitude", "road_condition", "pedestrian_access"],
-        "defaults": {"area": "Unknown", "road_condition": 50.0, "pedestrian_access": 50.0},
+        "defaults": {"area": "Unknown"},
         "validator": validate_infrastructure_data,
     },
 }
@@ -82,6 +82,11 @@ def deduplicate_rows(dataset_name: str, rows: List[Dict[str, Any]]) -> List[Dict
             key = _dedup_key(dataset_name, row)
         except (KeyError, TypeError, ValueError):
             continue
+        feature_id = row.get("osm_id")
+        if feature_id:
+            # A mapped feature may move or be renamed between refreshes.
+            merged.pop(key, None)
+            key = ("osm", feature_id)
         merged[key] = row
     return list(merged.values())
 

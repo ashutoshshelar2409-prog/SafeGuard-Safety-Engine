@@ -142,12 +142,11 @@ class SafetyEngineAdapter:
 
         # Require independent local datasets before recommending by safety.
         # A newly reported hazard alone cannot make a route eligible.
-        availability = raw_result.get("data_availability", {})
-        covered = sum(bool(availability.get(f)) for f in ("lighting", "crime", "infrastructure"))
+        eligible = raw_result.get("evidence", {}).get("eligible", False)
         result_copy = dict(raw_result)
-        result_copy["data_coverage"] = "supported" if covered >= 2 else "sparse"
-        if covered < 2:
-            result_copy["message"] = "Insufficient local data for a safety or balanced recommendation. The score includes fallback values."
+        result_copy["data_coverage"] = "supported" if eligible else "sparse"
+        if not eligible:
+            result_copy["message"] = "Safety score unavailable. Less than half this walk has two mapped indicators among lighting, incident history and infrastructure."
         result_copy["disclaimer"] = (
             "SafeGuard safety scores are contextual analytical estimates based on available historical "
             "and environmental datasets and do not guarantee personal safety."

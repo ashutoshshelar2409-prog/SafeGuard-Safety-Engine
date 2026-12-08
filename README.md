@@ -65,7 +65,7 @@ Lighting   Crime     Emergency    Infrastructure  Community
 - **Day & Night Weighting** — Supports `night_mode: true` (`NIGHT_FACTOR_WEIGHTS`), shifting higher weight toward street lighting and emergency access after dark.
 - **Plain-English Route Trade-Offs** — Enriches each route with `street_observation` (label, walking duration, nearby verified street condition, verification timestamp, and nearest police/hospital help spot).
 - **Live Verification Events** — Moderator status transitions return privacy-safe `verification_event` summaries (e.g., `"New verified lighting issue near bus stand"`) without exposing reporter PII.
-- **Place Search & Night-Walk Presets** — Autocomplete across curated Bengaluru, Pune, and Mumbai landmarks plus optional OpenStreetMap Nominatim lookup.
+- **Place Search & Night-Walk Presets** — Place autocomplete via OpenStreetMap Nominatim.
 - **Storage Backends** — Thread-safe in-memory / JSON persistence (`ReportStore`) or PostgreSQL + PostGIS (`PostgresReportStore`).
 - **HTTP API & React Frontend** — Serves both the REST API and compiled React + Vite web UI (`/` and `/admin`) from `src/api/server.py`, with constant-time `X-Admin-Key` validation.
 
@@ -158,6 +158,8 @@ safeguard-safety-engine/
 
 ## Data Sources
 
+See the [Bengaluru handover](docs/bengaluru-navigation.md) for trip results, the data inventory and startup commands.
+
 The engine expects the following input datasets in `data/raw/`:
 
 | File | Required Fields |
@@ -212,11 +214,11 @@ Benchmarks used for normalization:
 
 ### Missing Data Policy
 
-Missing or unavailable factors default to a **neutral 50.0** (not 100.0), avoiding false implications of safety where data is absent.
+The route API omits missing factor scores. Where observations exist, it redistributes weight among the observed factors. An unsupported route returns a null safety score.
 
 ### Frontend Route Recommendations & Coverage Policy
 
-Both route endpoints return `data_coverage` on each route. Safety and balanced ranking require a record within 1 km of the route in at least two of the `lighting`, `crime`, and `infrastructure` datasets.
+Both route endpoints return `data_coverage` on each route. A route is eligible when at least half its length lies within 150 m of records from two of lighting, incident history and infrastructure. A safety comparison between alternatives requires at least two eligible walks.
 
 For a sparse route, display its travel time, distance, and `message`. Its `rankings.safest`, `rankings.balanced`, and `rankings.balanced_score` are `null`. If every candidate is sparse, `recommendations.safest_route_id` and `recommendations.balanced_route_id` are also `null`. Render badges from `tags`. The `fastest` recommendation is available for every successful comparison. `street_observation.observation_verified_at` is nullable, including for older verified reports whose review time was never recorded.
 
@@ -362,7 +364,7 @@ If the presets request goes to Vercel and returns HTML with status 200, the fron
 | `POST` | `/api/routes/calculate` | Fetch OSRM routes (supports `profile`: `driving`/`walking`/`foot`, `night_mode: true/false`), score, rank & annotate |
 | `POST` | `/api/routes/compare` | Compare and rank pre-computed or custom routes (supports `night_mode: true/false`) |
 | `GET` | `/api/places/search?q=...` | Search curated campus/city landmarks (plus optional Nominatim lookup) |
-| `GET` | `/api/places/presets` | Curated night-walk demo journeys (Bengaluru, Pune, Mumbai) |
+| `GET` | `/api/places/presets` | Available night-walk presets |
 
 ### Community Report & Moderation Endpoints
 

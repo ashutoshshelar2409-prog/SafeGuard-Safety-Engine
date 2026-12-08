@@ -1,0 +1,452 @@
+[
+  {
+    "id": "osm_node_10295411731",
+    "name": "MG Statue",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9767481,
+    "longitude": 77.6000646,
+    "source": "https://www.openstreetmap.org/node/10295411731",
+    "edited": "2026-11-11T04:28:09Z"
+  },
+  {
+    "id": "osm_node_11097276373",
+    "name": "Cubbon Park Metro Station",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9807412,
+    "longitude": 77.5984117,
+    "source": "https://www.openstreetmap.org/node/11097276373",
+    "edited": "2026-11-11T04:26:20Z"
+  },
+  {
+    "id": "osm_node_11342975208",
+    "name": "Kasturba Road",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9738378,
+    "longitude": 77.5953901,
+    "source": "https://www.openstreetmap.org/node/11342975208",
+    "edited": "2026-11-11T04:28:09Z"
+  },
+  {
+    "id": "osm_node_11342975209",
+    "name": "Kasturba Road",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9740803,
+    "longitude": 77.5956811,
+    "source": "https://www.openstreetmap.org/node/11342975209",
+    "edited": "2026-11-11T04:26:20Z"
+  },
+  {
+    "id": "osm_node_11819678538",
+    "name": "Kasturba Road",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9741511,
+    "longitude": 77.5957681,
+    "source": "https://www.openstreetmap.org/node/11819678538",
+    "edited": "2026-11-11T04:26:20Z"
+  },
+  {
+    "id": "osm_node_13913736294",
+    "name": "Domlur",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9611294,
+    "longitude": 77.6369418,
+    "source": "https://www.openstreetmap.org/node/13913736294",
+    "edited": "2026-11-11T04:26:23Z"
+  },
+  {
+    "id": "osm_node_1488405361",
+    "name": "Indira Nagar Police Station",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9829803,
+    "longitude": 77.6378479,
+    "source": "https://www.openstreetmap.org/node/1488405361",
+    "edited": "2026-04-15T04:04:41Z"
+  },
+  {
+    "id": "osm_node_1488405363",
+    "name": "Indira Nagar Double Road",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9782961,
+    "longitude": 77.6369094,
+    "source": "https://www.openstreetmap.org/node/1488405363",
+    "edited": "2026-04-15T04:05:27Z"
+  },
+  {
+    "id": "osm_node_2268515064",
+    "name": "Domlur",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9611214,
+    "longitude": 77.6369984,
+    "source": "https://www.openstreetmap.org/node/2268515064",
+    "edited": "2026-11-11T04:26:16Z"
+  },
+  {
+    "id": "osm_node_2397087882",
+    "name": "Anil Kumble Circle",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9777227,
+    "longitude": 77.6019588,
+    "source": "https://www.openstreetmap.org/node/2397087882",
+    "edited": "2026-11-11T04:28:09Z"
+  },
+  {
+    "id": "osm_node_2398074914",
+    "name": "Kempegowda Bus Station",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9779079,
+    "longitude": 77.5723936,
+    "source": "https://www.openstreetmap.org/node/2398074914",
+    "edited": "2026-11-11T04:26:16Z"
+  },
+  {
+    "id": "osm_node_3299039166",
+    "name": "Domlur (Towards HAL)",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9611661,
+    "longitude": 77.6379762,
+    "source": "https://www.openstreetmap.org/node/3299039166",
+    "edited": "2026-11-11T04:26:16Z"
+  },
+  {
+    "id": "osm_node_3370102638",
+    "name": "Indiranagar Police Station",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9782853,
+    "longitude": 77.6402106,
+    "source": "https://www.openstreetmap.org/node/3370102638",
+    "edited": "2026-11-11T04:26:16Z"
+  },
+  {
+    "id": "osm_node_3725667313",
+    "name": "Indiranagar Police Station",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9788178,
+    "longitude": 77.6407507,
+    "source": "https://www.openstreetmap.org/node/3725667313",
+    "edited": "2026-11-11T04:26:16Z"
+  },
+  {
+    "id": "osm_node_3741208081",
+    "name": "Kasturba Road",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9740494,
+    "longitude": 77.5956184,
+    "source": "https://www.openstreetmap.org/node/3741208081",
+    "edited": "2026-11-11T04:28:09Z"
+  },
+  {
+    "id": "osm_node_4101455408",
+    "name": "Indiranagar Police Station",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9784912,
+    "longitude": 77.6414337,
+    "source": "https://www.openstreetmap.org/node/4101455408",
+    "edited": "2026-11-11T04:26:16Z"
+  },
+  {
+    "id": "osm_node_4144220197",
+    "name": "Chinnaswamy Stadium",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9773958,
+    "longitude": 77.5987904,
+    "source": "https://www.openstreetmap.org/node/4144220197",
+    "edited": "2026-11-11T04:26:16Z"
+  },
+  {
+    "id": "osm_node_4144220198",
+    "name": "MG Statue",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9767485,
+    "longitude": 77.5999592,
+    "source": "https://www.openstreetmap.org/node/4144220198",
+    "edited": "2026-11-11T04:28:09Z"
+  },
+  {
+    "id": "osm_node_4144224291",
+    "name": "Chinnaswamy Stadium",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9772163,
+    "longitude": 77.5991943,
+    "source": "https://www.openstreetmap.org/node/4144224291",
+    "edited": "2026-11-11T04:26:16Z"
+  },
+  {
+    "id": "osm_node_429001259",
+    "name": "State Bank India Garage",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9746797,
+    "longitude": 77.6014262,
+    "source": "https://www.openstreetmap.org/node/429001259",
+    "edited": "2026-11-11T04:28:09Z"
+  },
+  {
+    "id": "osm_node_5631070493",
+    "name": "Indian Express",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9838702,
+    "longitude": 77.5974026,
+    "source": "https://www.openstreetmap.org/node/5631070493",
+    "edited": "2026-11-11T04:26:16Z"
+  },
+  {
+    "id": "osm_node_6140792126",
+    "name": "Platform 16",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9768103,
+    "longitude": 77.5739897,
+    "source": "https://www.openstreetmap.org/node/6140792126",
+    "edited": "2019-03-17T08:13:17Z"
+  },
+  {
+    "id": "osm_node_6210695750",
+    "name": "Platform 15",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9764963,
+    "longitude": 77.5737412,
+    "source": "https://www.openstreetmap.org/node/6210695750",
+    "edited": "2019-06-28T19:08:24Z"
+  },
+  {
+    "id": "osm_node_6210697297",
+    "name": "Platform 16",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9768183,
+    "longitude": 77.5737131,
+    "source": "https://www.openstreetmap.org/node/6210697297",
+    "edited": "2023-07-19T10:08:39Z"
+  },
+  {
+    "id": "osm_node_6210725080",
+    "name": "Platform 17",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9769999,
+    "longitude": 77.5733177,
+    "source": "https://www.openstreetmap.org/node/6210725080",
+    "edited": "2023-10-03T08:58:31Z"
+  },
+  {
+    "id": "osm_node_6210729648",
+    "name": "Platform 18",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9767623,
+    "longitude": 77.5733156,
+    "source": "https://www.openstreetmap.org/node/6210729648",
+    "edited": "2023-10-03T08:58:31Z"
+  },
+  {
+    "id": "osm_node_6400857551",
+    "name": "Indiranagar Metro Station",
+    "subtitle": "Metro station",
+    "area": "Bengaluru",
+    "latitude": 12.9783325,
+    "longitude": 77.6386612,
+    "source": "https://www.openstreetmap.org/node/6400857551",
+    "edited": "2026-08-24T20:44:52Z"
+  },
+  {
+    "id": "osm_node_6400857555",
+    "name": "Cubbon Park Metro Station",
+    "subtitle": "Metro station",
+    "area": "Bengaluru",
+    "latitude": 12.9809575,
+    "longitude": 77.5975756,
+    "source": "https://www.openstreetmap.org/node/6400857555",
+    "edited": "2024-01-25T10:10:07Z"
+  },
+  {
+    "id": "osm_node_6400857556",
+    "name": "Dr. B. R. Ambedkar Station, Vidhana Soudha",
+    "subtitle": "Metro station",
+    "area": "Bengaluru",
+    "latitude": 12.9787419,
+    "longitude": 77.5916385,
+    "source": "https://www.openstreetmap.org/node/6400857556",
+    "edited": "2025-12-20T11:01:08Z"
+  },
+  {
+    "id": "osm_node_6400857558",
+    "name": "Nadaprabhu Kempegowda Station, Majestic",
+    "subtitle": "Metro station",
+    "area": "Bengaluru",
+    "latitude": 12.9757079,
+    "longitude": 77.5728757,
+    "source": "https://www.openstreetmap.org/node/6400857558",
+    "edited": "2026-07-16T20:21:24Z"
+  },
+  {
+    "id": "osm_node_663551440",
+    "name": "Vidhana Soudha",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9802701,
+    "longitude": 77.5929782,
+    "source": "https://www.openstreetmap.org/node/663551440",
+    "edited": "2026-11-11T04:26:16Z"
+  },
+  {
+    "id": "osm_node_663551443",
+    "name": "Vidhana Soudha",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9772093,
+    "longitude": 77.5900021,
+    "source": "https://www.openstreetmap.org/node/663551443",
+    "edited": "2026-11-11T04:26:16Z"
+  },
+  {
+    "id": "osm_node_663573137",
+    "name": "Kasturba Road",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9741152,
+    "longitude": 77.5960335,
+    "source": "https://www.openstreetmap.org/node/663573137",
+    "edited": "2026-11-11T04:28:09Z"
+  },
+  {
+    "id": "osm_node_663592924",
+    "name": "Cubbon Park",
+    "subtitle": "Gate 4, Corporation Circle",
+    "area": "Bengaluru",
+    "latitude": 12.9752226,
+    "longitude": 77.5955056,
+    "source": "https://www.openstreetmap.org/node/663592924",
+    "edited": "2023-11-16T17:06:35Z"
+  },
+  {
+    "id": "osm_node_663596610",
+    "name": "Indian Express",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9839163,
+    "longitude": 77.5973764,
+    "source": "https://www.openstreetmap.org/node/663596610",
+    "edited": "2026-11-11T04:26:16Z"
+  },
+  {
+    "id": "osm_node_7106320857",
+    "name": "MG Statue",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9759915,
+    "longitude": 77.5981857,
+    "source": "https://www.openstreetmap.org/node/7106320857",
+    "edited": "2026-11-11T04:28:09Z"
+  },
+  {
+    "id": "osm_node_7142097528",
+    "name": "Indian Express",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9835004,
+    "longitude": 77.5963419,
+    "source": "https://www.openstreetmap.org/node/7142097528",
+    "edited": "2026-11-11T04:26:16Z"
+  },
+  {
+    "id": "osm_node_7156865445",
+    "name": "GPO",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.981735,
+    "longitude": 77.5949469,
+    "source": "https://www.openstreetmap.org/node/7156865445",
+    "edited": "2026-11-11T04:26:20Z"
+  },
+  {
+    "id": "osm_node_7156865447",
+    "name": "Raj Bhavan",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9829373,
+    "longitude": 77.5921641,
+    "source": "https://www.openstreetmap.org/node/7156865447",
+    "edited": "2026-11-11T04:26:20Z"
+  },
+  {
+    "id": "osm_node_9688218522",
+    "name": "Indian Express",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.983377,
+    "longitude": 77.5971299,
+    "source": "https://www.openstreetmap.org/node/9688218522",
+    "edited": "2026-11-11T04:26:20Z"
+  },
+  {
+    "id": "osm_node_9688218523",
+    "name": "Indian Express",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9834529,
+    "longitude": 77.5971848,
+    "source": "https://www.openstreetmap.org/node/9688218523",
+    "edited": "2026-11-11T04:26:20Z"
+  },
+  {
+    "id": "osm_node_9814659993",
+    "name": "Indiranagar Police Station",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9781764,
+    "longitude": 77.6409534,
+    "source": "https://www.openstreetmap.org/node/9814659993",
+    "edited": "2026-11-11T04:26:20Z"
+  },
+  {
+    "id": "osm_node_9814659994",
+    "name": "Indiranagar Police Station",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9781925,
+    "longitude": 77.6409527,
+    "source": "https://www.openstreetmap.org/node/9814659994",
+    "edited": "2026-11-11T04:26:20Z"
+  },
+  {
+    "id": "osm_node_9910066819",
+    "name": "Chinnaswamy Stadium",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9788437,
+    "longitude": 77.5981481,
+    "source": "https://www.openstreetmap.org/node/9910066819",
+    "edited": "2026-11-11T04:26:20Z"
+  },
+  {
+    "id": "osm_node_9910066820",
+    "name": "Chinnaswamy Stadium",
+    "subtitle": "Bus stop",
+    "area": "Bengaluru",
+    "latitude": 12.9787907,
+    "longitude": 77.5981783,
+    "source": "https://www.openstreetmap.org/node/9910066820",
+    "edited": "2026-11-11T04:26:20Z"
+  }
+]

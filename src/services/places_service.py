@@ -1,11 +1,14 @@
 """
-Places & Demo Night-Walk Presets Service.
+Place search and optional OpenStreetMap Nominatim lookup.
 Provides instant landmark search backed by SafeGuard's covered areas
 plus optional OpenStreetMap Nominatim lookup when online, so users never
 need to enter raw latitude/longitude coordinates.
 """
 
 import json
+from pathlib import Path
+import os
+import threading
 import logging
 import time
 import urllib.error
@@ -18,226 +21,30 @@ logger = logging.getLogger(__name__)
 # Short-lived in-memory cache for remote Nominatim lookups so repeated typing is instant
 _NOMINATIM_CACHE: Dict[Tuple[str, int], Tuple[float, List[Dict[str, Any]]]] = {}
 _NOMINATIM_TTL_SECONDS = 300.0
+_LOOKUP_LOCK = threading.Lock()
+_next_lookup = 0.0
 
 
-# Curated landmarks matching SafeGuard's covered Bengaluru, Pune, and Mumbai datasets.
-CURATED_PLACES: List[Dict[str, Any]] = [
-    {
-        "id": "blr_university",
-        "name": "University Campus Gate",
-        "area": "Bengaluru",
-        "subtitle": "Near Central Library & Hostel Road",
-        "latitude": 12.9700,
-        "longitude": 77.5900,
-    },
-    {
-        "id": "blr_downtown",
-        "name": "Downtown Bus Stand",
-        "area": "Bengaluru",
-        "subtitle": "Main transit hub · near Central Police Station",
-        "latitude": 12.9716,
-        "longitude": 77.5946,
-    },
-    {
-        "id": "blr_central_park",
-        "name": "Central Park Gate",
-        "area": "Bengaluru",
-        "subtitle": "Park perimeter walkway",
-        "latitude": 12.9750,
-        "longitude": 77.5980,
-    },
-    {
-        "id": "blr_market",
-        "name": "Market Street Metro",
-        "area": "Bengaluru",
-        "subtitle": "Lit commercial boulevard · near City General Hospital",
-        "latitude": 12.9780,
-        "longitude": 77.6010,
-    },
-    {
-        "id": "blr_tech",
-        "name": "Tech Corridor Gate",
-        "area": "Bengaluru",
-        "subtitle": "24/7 campus security corridor",
-        "latitude": 12.9850,
-        "longitude": 77.6100,
-    },
-    {
-        "id": "pune_fc",
-        "name": "FC Road Campus Strip",
-        "area": "Pune",
-        "subtitle": "Fergusson College Road · evening student hub",
-        "latitude": 18.5236,
-        "longitude": 73.8401,
-    },
-    {
-        "id": "pune_shivajinagar",
-        "name": "Shivajinagar Metro & Bus Hub",
-        "area": "Pune",
-        "subtitle": "Near Shivajinagar Police Station",
-        "latitude": 18.5308,
-        "longitude": 73.8474,
-    },
-    {
-        "id": "pune_camp",
-        "name": "Camp Bus Stop",
-        "area": "Pune",
-        "subtitle": "MG Road / Camp junction",
-        "latitude": 18.5195,
-        "longitude": 73.8553,
-    },
-    {
-        "id": "pune_kp",
-        "name": "Koregaon Park Lane",
-        "area": "Pune",
-        "subtitle": "Near Ruby Hall Clinic",
-        "latitude": 18.5362,
-        "longitude": 73.8938,
-    },
-    {
-        "id": "pune_viman",
-        "name": "Viman Nagar College Hub",
-        "area": "Pune",
-        "subtitle": "Near Viman Nagar Police Post",
-        "latitude": 18.5679,
-        "longitude": 73.9143,
-    },
-    {
-        "id": "mum_bandra",
-        "name": "Bandra West Station",
-        "area": "Mumbai",
-        "subtitle": "Near Bandra Police Station & Lilavati Hospital",
-        "latitude": 19.0596,
-        "longitude": 72.8295,
-    },
-    {
-        "id": "mum_dadar",
-        "name": "Dadar East Junction",
-        "area": "Mumbai",
-        "subtitle": "Railway & bus interchange",
-        "latitude": 19.0178,
-        "longitude": 72.8478,
-    },
-    {
-        "id": "mum_colaba",
-        "name": "Colaba Causeway",
-        "area": "Mumbai",
-        "subtitle": "Near Colaba Police Station",
-        "latitude": 18.9067,
-        "longitude": 72.8147,
-    },
-    {
-        "id": "mum_lower_parel",
-        "name": "Lower Parel Station",
-        "area": "Mumbai",
-        "subtitle": "Well-lit commercial promenade",
-        "latitude": 18.9976,
-        "longitude": 72.8328,
-    },
-]
+def _reserve_lookup():
+    global _next_lookup
+    with _LOOKUP_LOCK:
+        now = time.monotonic()
+        if now < _next_lookup:
+            raise ConnectionError("Place search is busy. Try again in a moment.")
+        _next_lookup = now + 1.05
 
 
-# Curated 1-tap demo walks with realistic intermediate street waypoints so both
-# online OSRM and offline fallback comparison work cleanly.
-NIGHT_WALK_PRESETS: List[Dict[str, Any]] = [
-    {
-        "id": "campus_to_metro",
-        "title": "University Gate → Market Metro",
-        "city": "Bengaluru",
-        "subtitle": "9–14 min evening student walk",
-        "origin": {"name": "University Campus Gate", "latitude": 12.9700, "longitude": 77.5900},
-        "destination": {"name": "Market Street Metro", "latitude": 12.9780, "longitude": 77.6010},
-        "fallback_routes": [
-            {
-                "route_id": "route_gate_shortcut",
-                "distance_km": 0.92,
-                "duration_minutes": 11.5,
-                "coordinates": [
-                    {"latitude": 12.9700, "longitude": 77.5900},
-                    {"latitude": 12.9720, "longitude": 77.5950},
-                    {"latitude": 12.9752, "longitude": 77.5982},
-                    {"latitude": 12.9780, "longitude": 77.6010},
-                ],
-            },
-            {
-                "route_id": "route_main_avenue",
-                "distance_km": 1.18,
-                "duration_minutes": 14.5,
-                "coordinates": [
-                    {"latitude": 12.9700, "longitude": 77.5900},
-                    {"latitude": 12.9716, "longitude": 77.5946},
-                    {"latitude": 12.9760, "longitude": 77.6000},
-                    {"latitude": 12.9780, "longitude": 77.6010},
-                ],
-            },
-        ],
-    },
-    {
-        "id": "fc_to_shivajinagar",
-        "title": "FC Road → Shivajinagar Hub",
-        "city": "Pune",
-        "subtitle": "8–12 min late-evening walk",
-        "origin": {"name": "FC Road Campus Strip", "latitude": 18.5236, "longitude": 73.8401},
-        "destination": {"name": "Shivajinagar Metro & Bus Hub", "latitude": 18.5308, "longitude": 73.8474},
-        "fallback_routes": [
-            {
-                "route_id": "route_fc_main",
-                "distance_km": 1.05,
-                "duration_minutes": 13.0,
-                "coordinates": [
-                    {"latitude": 18.5236, "longitude": 73.8401},
-                    {"latitude": 18.5275, "longitude": 73.8442},
-                    {"latitude": 18.5308, "longitude": 73.8474},
-                ],
-            },
-            {
-                "route_id": "route_camp_detour",
-                "distance_km": 1.45,
-                "duration_minutes": 18.0,
-                "coordinates": [
-                    {"latitude": 18.5236, "longitude": 73.8401},
-                    {"latitude": 18.5195, "longitude": 73.8553},
-                    {"latitude": 18.5308, "longitude": 73.8474},
-                ],
-            },
-        ],
-    },
-    {
-        "id": "bandra_to_lower_parel",
-        "title": "Bandra → Lower Parel",
-        "city": "Mumbai",
-        "subtitle": "Evening transit corridor check",
-        "origin": {"name": "Bandra West Station", "latitude": 19.0596, "longitude": 72.8295},
-        "destination": {"name": "Lower Parel Station", "latitude": 18.9976, "longitude": 72.8328},
-        "fallback_routes": [
-            {
-                "route_id": "route_worli_sea",
-                "distance_km": 7.1,
-                "duration_minutes": 18.0,
-                "coordinates": [
-                    {"latitude": 19.0596, "longitude": 72.8295},
-                    {"latitude": 19.0176, "longitude": 72.8177},
-                    {"latitude": 18.9976, "longitude": 72.8328},
-                ],
-            },
-            {
-                "route_id": "route_dharavi_inner",
-                "distance_km": 6.4,
-                "duration_minutes": 15.0,
-                "coordinates": [
-                    {"latitude": 19.0596, "longitude": 72.8295},
-                    {"latitude": 19.0376, "longitude": 72.8563},
-                    {"latitude": 19.0178, "longitude": 72.8478},
-                    {"latitude": 18.9976, "longitude": 72.8328},
-                ],
-            },
-        ],
-    },
-]
+# No synthetic places or sample journeys are supplied to users.
+CATALOG = Path(__file__).resolve().parents[2] / "data/reference/bengaluru_places.json"
+CURATED_PLACES = json.loads(CATALOG.read_text(encoding="utf-8-sig"))
 
+def in_bengaluru(latitude, longitude):
+    return 12.80 <= latitude <= 13.15 and 77.40 <= longitude <= 77.80
+
+NIGHT_WALK_PRESETS: List[Dict[str, Any]] = []
 
 def get_presets() -> List[Dict[str, Any]]:
-    """Return curated night-walk presets for 1-tap demo navigation."""
+    """Return available user-authored night-walk presets."""
     return list(NIGHT_WALK_PRESETS)
 
 
@@ -254,8 +61,9 @@ def search_places(query: str, limit: int = 6, allow_remote: bool = True) -> List
     for place in CURATED_PLACES:
         haystack = f"{place['name']} {place['area']} {place['subtitle']}".lower()
         if q in haystack:
-            local_matches.append({**place, "source": "safeguard_landmark"})
+            local_matches.append(place)
 
+    local_matches.sort(key=lambda place: (place["name"].lower() != q, place["subtitle"] == "Bus stop", place["name"]))
     if len(local_matches) >= limit or not allow_remote:
         return local_matches[:limit]
 
@@ -267,8 +75,10 @@ def search_places(query: str, limit: int = 6, allow_remote: bool = True) -> List
     # Best-effort Nominatim search when local matches are sparse
     remote_matches: List[Dict[str, Any]] = []
     try:
+        _reserve_lookup()
+        base = os.environ.get("NOMINATIM_BASE_URL", "https://nominatim.openstreetmap.org").rstrip("/")
         encoded = urllib.parse.quote(query.strip())
-        url = f"https://nominatim.openstreetmap.org/search?q={encoded}&format=json&limit={max(1, limit - len(local_matches))}"
+        url = f"{base}/search?q={encoded}&bounded=1&countrycodes=in&viewbox=77.40,13.15,77.80,12.80&format=json&limit={max(1, limit - len(local_matches))}"
         req = urllib.request.Request(
             url,
             headers={
@@ -276,13 +86,18 @@ def search_places(query: str, limit: int = 6, allow_remote: bool = True) -> List
                 "Accept": "application/json",
             },
         )
-        with urllib.request.urlopen(req, timeout=1.8) as resp:
+        with urllib.request.urlopen(req, timeout=6) as resp:
             raw = json.loads(resp.read().decode("utf-8"))
         for item in raw:
+            if not in_bengaluru(float(item["lat"]), float(item["lon"])):
+                continue
             display_name = str(item.get("display_name", ""))
             parts = [p.strip() for p in display_name.split(",") if p.strip()]
             short_name = parts[0] if parts else display_name
             area = parts[1] if len(parts) > 1 else ""
+            osm_id = f"osm_{item.get('osm_type')}_{item.get('osm_id')}"
+            if any(place["id"] == osm_id for place in local_matches):
+                continue
             remote_matches.append({
                 "id": f"osm_{item.get('place_id', short_name)}",
                 "name": short_name,
@@ -296,6 +111,6 @@ def search_places(query: str, limit: int = 6, allow_remote: bool = True) -> List
             _NOMINATIM_CACHE.clear()
         _NOMINATIM_CACHE[cache_key] = (time.monotonic(), remote_matches)
     except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError) as exc:
-        logger.debug("Nominatim lookup skipped or unavailable: %s", exc)
+        raise ConnectionError("Bengaluru place search is temporarily unavailable.") from exc
 
     return (local_matches + remote_matches)[:limit]

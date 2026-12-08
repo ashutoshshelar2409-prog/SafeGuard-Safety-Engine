@@ -55,6 +55,10 @@ class TestSafetyEngine(unittest.TestCase):
         engine = SafetyEngine(data_dir="data/raw")
         engine.load_data()
 
+        point = {"latitude": 12.9716, "longitude": 77.5946}
+        engine.crime_df = [{**point, "crime_count": 1}]
+        engine.lighting_df = [{**point, "lighting_quality": 60}]
+        engine.infrastructure_df = [{**point, "road_condition": 70, "pedestrian_access": 70}]
         engine.community_reports = [{"report_id": "verified-fixture", "severity": 1,
                                      "latitude": 12.9716, "longitude": 77.5946}]
 

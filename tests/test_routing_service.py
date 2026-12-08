@@ -63,7 +63,8 @@ class TestRoutingService(unittest.TestCase):
             self.assertIn("breakdown", r)
             self.assertIn("rankings", r)
             self.assertIn("coordinates", r)
-            self.assertTrue(0.0 <= r["safety_score"] <= 100.0)
+            self.assertEqual(r["data_coverage"], "sparse")
+            self.assertIsNone(r["safety_score"])
 
     def test_calculate_routes_fastest_preference(self):
         result = self.service.calculate_routes(self.request, preferred_ranking="fastest")

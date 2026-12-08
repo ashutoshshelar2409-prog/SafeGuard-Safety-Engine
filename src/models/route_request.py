@@ -112,6 +112,7 @@ class EvaluatedRoute:
     status: str = "success"
     message: str = ""
     data_coverage: str = "supported"
+    evidence: Dict[str, Any] = field(default_factory=dict)
     # Ranking metrics
     duration_minutes: float = 0.0
     distance_km: float = 0.0
@@ -132,8 +133,10 @@ class EvaluatedRoute:
             "route_id": self.route.route_id,
             "distance_km": self.distance_km,
             "duration_minutes": self.duration_minutes,
-            "safety_score": self.safety_score,
-            "breakdown": self.breakdown,
+            "safety_score": self.safety_score if self.data_coverage == "supported" else None,
+            "evidence": self.evidence,
+            "breakdown": {k: v for k, v in self.breakdown.items()
+                          if self.evidence.get("factors", {}).get(k, {"sites": 1})["sites"]},
             "weights": self.weights,
             "data_coverage": self.data_coverage,
             "coordinates": self.route.coordinates,

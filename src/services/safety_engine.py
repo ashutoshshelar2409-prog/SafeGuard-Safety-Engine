@@ -30,6 +30,7 @@ from src.models.community_report import CommunityReport, ReviewStatus
 from src.processing.route_processing import (
     filter_data_near_route,
     filter_reports_near_route,
+    route_evidence,
     route_length_km
 )
 from src.scoring.crime_score import calculate_crime_score
@@ -83,6 +84,7 @@ class SafetyEngine:
         self.lighting_df = pd.DataFrame() if HAS_PANDAS else []
         self.emergency_df = pd.DataFrame() if HAS_PANDAS else []
         self.infrastructure_df = pd.DataFrame() if HAS_PANDAS else []
+        self._loaded = False
         self.community_reports = []  # used only when no provider is set
 
     def _current_reports(self) -> List[Dict[str, Any]]:
@@ -105,6 +107,7 @@ class SafetyEngine:
         """Loads and validates default raw data files from the data directory."""
         with self._data_lock:
             self._load_data_unlocked()
+            self._loaded = True
 
     def _load_data_unlocked(self) -> None:
         crime_path = os.path.join(self.data_dir, "crime.csv")
@@ -119,8 +122,7 @@ class SafetyEngine:
             self.crime_df = clean_dataset(
                 raw_crime,
                 required_columns=["latitude", "longitude", "crime_count"],
-                numeric_columns=["latitude", "longitude", "crime_count"],
-                defaults={"crime_count": 0}
+                numeric_columns=["latitude", "longitude", "crime_count"]
             )
 
         if os.path.exists(lighting_path):
@@ -129,8 +131,7 @@ class SafetyEngine:
             self.lighting_df = clean_dataset(
                 raw_lighting,
                 required_columns=["latitude", "longitude", "lighting_quality"],
-                numeric_columns=["latitude", "longitude", "lighting_quality"],
-                defaults={"lighting_quality": 50}
+                numeric_columns=["latitude", "longitude", "lighting_quality"]
             )
 
         if os.path.exists(emergency_path):
@@ -148,8 +149,7 @@ class SafetyEngine:
             self.infrastructure_df = clean_dataset(
                 raw_infra,
                 required_columns=["latitude", "longitude", "road_condition", "pedestrian_access"],
-                numeric_columns=["latitude", "longitude", "road_condition", "pedestrian_access"],
-                defaults={"road_condition": 50, "pedestrian_access": 50}
+                numeric_columns=["latitude", "longitude", "road_condition", "pedestrian_access"]
             )
 
         # Only load community reports from disk when no live provider is injected.
@@ -191,16 +191,16 @@ class SafetyEngine:
 
         with self._data_lock:
             # Ensure safety data is loaded
-            is_empty = (self.crime_df.empty if HAS_PANDAS else len(self.crime_df) == 0)
-            if is_empty and os.path.exists(os.path.join(self.data_dir, "crime.csv")):
+            if not self._loaded and os.path.exists(os.path.join(self.data_dir, "crime.csv")):
                 self.load_data()
 
             # Step 1: Filter safety data near the route buffer
-            nearby_crime = filter_data_near_route(route.coordinates, self.crime_df, radius_km=1.0)
-            nearby_lighting = filter_data_near_route(route.coordinates, self.lighting_df, radius_km=1.0)
-            nearby_infra = filter_data_near_route(route.coordinates, self.infrastructure_df, radius_km=1.0)
-            nearby_community = filter_reports_near_route(route.coordinates, self._current_reports(), radius_km=1.0)
-            emergency_df = self.emergency_df
+            radius_km = 0.15
+            nearby_crime = filter_data_near_route(route.coordinates, self.crime_df, radius_km=radius_km)
+            nearby_lighting = filter_data_near_route(route.coordinates, self.lighting_df, radius_km=radius_km)
+            nearby_infra = filter_data_near_route(route.coordinates, self.infrastructure_df, radius_km=radius_km)
+            nearby_community = filter_reports_near_route(route.coordinates, self._current_reports(), radius_km=radius_km)
+            emergency_df = filter_data_near_route(route.coordinates, self.emergency_df, radius_km=radius_km)
 
         # Track data availability separately for each factor (do not assume missing data = safe)
         has_lighting = bool(not nearby_lighting.empty if hasattr(nearby_lighting, "empty") else len(nearby_lighting) > 0)
@@ -227,7 +227,7 @@ class SafetyEngine:
             data_quality = "limited_data"
             message = (
                 "Safety score calculated with limited safety data coverage along this route. "
-                "Missing factors use neutral defaults and do not reflect verified safety."
+                "Only factors with nearby records receive weight."
             )
         else:
             data_quality = "insufficient_data"
@@ -254,6 +254,11 @@ class SafetyEngine:
 
         # Step 3: Compute final weighted safety score
         active_weights = get_weights(night_mode=night_mode)
+        evidence = route_evidence(route.coordinates, {"lighting": nearby_lighting, "crime": nearby_crime,
+            "infrastructure": nearby_infra, "community": nearby_community, "emergency_access": emergency_df}, radius_km)
+        observed_weight = sum(w for k, w in active_weights.items() if data_availability[k])
+        if observed_weight:
+            active_weights = {k: w / observed_weight if data_availability[k] else 0 for k, w in active_weights.items()}
         final_score = calculate_final_safety_score(breakdown, active_weights)
 
         # Step 4: Return structured output format
@@ -263,6 +268,7 @@ class SafetyEngine:
             "breakdown": breakdown,
             "weights": active_weights,
             "night_mode": night_mode,
+            "evidence": evidence,
             "data_availability": data_availability,
             "data_quality": data_quality,
             "status": "success",

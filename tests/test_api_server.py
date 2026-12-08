@@ -97,8 +97,14 @@ class TestAPIServer(unittest.TestCase):
         self.assertEqual(payload["code"], 405)
         self.assertIn("Method 'POST' not allowed", payload["message"])
 
+    def test_calculate_browser_visit_opens_directions(self):
+        handler = self._create_handler("GET", "/api/routes/calculate", headers={"Accept": "text/html"})
+        handler.do_GET()
+        handler.send_response.assert_called_with(303)
+        handler.send_header.assert_any_call("Location", "/?directions=1")
+
     def test_calculate_get_method_not_allowed(self):
-        """Visiting calculate endpoint via browser/GET must return 405, not 404."""
+        """API clients calculate routes by posting their selected coordinates."""
         handler = self._create_handler("GET", "/api/routes/calculate")
         handler.do_GET()
 
@@ -174,7 +180,7 @@ class TestAPIServer(unittest.TestCase):
         item = response["routes"][0]
         self.assertEqual(item["tags"], ["fastest"])
         self.assertIsNone(item["rankings"]["balanced_score"])
-        self.assertIn("Insufficient", item["message"])
+        self.assertIsNone(item["safety_score"])
 
     def test_calculate_routes_post_trailing_slash(self):
         req_body = {

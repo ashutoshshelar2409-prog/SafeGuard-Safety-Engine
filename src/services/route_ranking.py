@@ -45,6 +45,8 @@ class RouteRankingService:
             return []
 
         eligible = [r for r in evaluated_routes if r.data_coverage == "supported"]
+        if len(eligible) < 2 and len(evaluated_routes) > 1:
+            eligible = []
         for route in evaluated_routes:
             route.rank_safest = route.rank_balanced = route.balanced_score = None
 
@@ -62,7 +64,7 @@ class RouteRankingService:
         # 2. Assign Fastest Ranks (duration ascending, then distance ascending, then safety descending)
         sorted_by_fastest = sorted(
             evaluated_routes,
-            key=lambda r: (r.duration_minutes, r.distance_km, -r.safety_score)
+            key=lambda r: (r.duration_minutes, r.distance_km, r.route.route_id)
         )
         for rank_idx, r in enumerate(sorted_by_fastest, start=1):
             r.rank_fastest = rank_idx

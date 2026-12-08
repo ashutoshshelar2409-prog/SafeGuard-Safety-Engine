@@ -44,11 +44,12 @@ def _seed_temp_data_dir(tmp_path: Path) -> Path:
 
 def test_overpass_element_parsers():
     lighting = parse_lighting_elements("Pune", [
-        {"type": "node", "id": 1, "lat": 18.52, "lon": 73.85, "tags": {"highway": "street_lamp"}},
+        {"type": "node", "id": 1, "lat": 18.52, "lon": 73.85, "tags": {"highway": "street_lamp", "lit": "yes"}},
         {"type": "way", "id": 2, "center": {"lat": 18.521, "lon": 73.851}, "tags": {"lit": "no"}},
     ])
+    assert parse_lighting_elements("Bengaluru", [{"lat": 12.98, "lon": 77.59, "tags": {"highway": "street_lamp"}}]) == []
     assert len(lighting) == 2
-    assert lighting[0]["lighting_quality"] == 85.0
+    assert lighting[0]["lighting_quality"] == 75.0
     assert lighting[1]["lighting_quality"] == 15.0
 
     emergency = parse_emergency_elements("Pune", [
@@ -71,7 +72,7 @@ def test_overpass_circuit_breaker_and_mirror_fallback():
         calls.append(url)
         if "primary" in url:
             raise TimeoutError("timed out")
-        return {"elements": [{"type": "node", "id": 1, "lat": 18.5, "lon": 73.8, "tags": {"highway": "street_lamp"}}]}
+        return {"elements": [{"type": "node", "id": 1, "lat": 18.5, "lon": 73.8, "tags": {"highway": "street_lamp", "lit": "yes"}}]}
 
     provider = OverpassProvider(
         endpoints=("https://primary.test", "https://mirror.test"),
@@ -124,8 +125,8 @@ def test_dataset_updater_dedup_atomic_and_recovery(tmp_path):
         q = data.decode("utf-8")
         if "street_lamp" in q:
             return {"elements": [
-                {"type": "node", "id": 10, "lat": 18.5200, "lon": 73.8500, "tags": {"highway": "street_lamp"}},
-                {"type": "node", "id": 11, "lat": 18.52001, "lon": 73.85001, "tags": {"highway": "street_lamp"}},  # spatial dup
+                {"type": "node", "id": 10, "lat": 18.5200, "lon": 73.8500, "tags": {"highway": "street_lamp", "lit": "yes"}},
+                {"type": "node", "id": 11, "lat": 18.52001, "lon": 73.85001, "tags": {"highway": "street_lamp", "lit": "yes"}},  # spatial dup
             ]}
         if "police" in q:
             return {"elements": [
@@ -171,7 +172,7 @@ def test_scheduler_reloads_engine_and_recalculates_score(tmp_path):
         q = data.decode("utf-8")
         if "street_lamp" in q:
             return {"elements": [
-                {"type": "node", "id": 100, "lat": 18.5210, "lon": 73.8510, "tags": {"highway": "street_lamp"}},
+                {"type": "node", "id": 100, "lat": 18.5210, "lon": 73.8510, "tags": {"highway": "street_lamp", "lit": "yes"}},
             ]}
         return {"elements": []}
 

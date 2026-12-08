@@ -376,6 +376,9 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
 
         # 2. Method-not-allowed checks for POST-only route endpoints
         if path in CALCULATE_PATHS:
+            if "text/html" in self.headers.get("Accept", "").lower():
+                self._set_headers(303, extra_headers={"Location": "/?directions=1", "Content-Length": "0"})
+                return
             self._send_error_response(
                 405,
                 f"Method 'GET' not allowed for '{path}'. Use POST to calculate routes.",
@@ -476,8 +479,12 @@ class SafeGuardRequestHandler(BaseHTTPRequestHandler):
             except (ValueError, TypeError):
                 limit = 6
             limit = max(1, min(limit, 12))
-            allow_remote = params.get("remote", "1").strip().lower() not in {"0", "false", "no"}
-            places = search_places(query=query, limit=limit, allow_remote=allow_remote)
+            allow_remote = params.get("remote", "0").strip().lower() not in {"0", "false", "no"}
+            try:
+                places = search_places(query=query, limit=limit, allow_remote=allow_remote)
+            except ConnectionError as exc:
+                self._send_error_response(503, str(exc))
+                return
             self._send_json_response(200, {"status": "success", "count": len(places), "places": places})
             return
 

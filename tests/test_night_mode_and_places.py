@@ -7,7 +7,9 @@ import json
 import unittest
 from unittest.mock import MagicMock
 
-from src.api.server import SafeGuardRequestHandler
+from fastapi.testclient import TestClient
+
+from src.api.app import create_app
 from src.config.weights import FACTOR_WEIGHTS, NIGHT_FACTOR_WEIGHTS, get_weights
 from src.models.route import Route
 from src.providers.routing_provider import MockRoutingProvider
@@ -97,91 +99,49 @@ class TestNightModeAndPlaces(unittest.TestCase):
             provider=MockRoutingProvider(routes_to_return=[route]),
             adapter=SafetyEngineAdapter(data_dir="data/raw"),
         )
-        SafeGuardRequestHandler.routing_service = service
+        client = TestClient(create_app(routing_service=service, enable_scheduler=False))
 
         # GET /api/places/search
-        handler = SafeGuardRequestHandler.__new__(SafeGuardRequestHandler)
-        handler.command = "GET"
-        handler.path = "/api/places/search?q=Market&remote=0"
-        handler.request_version = "HTTP/1.1"
-        handler.headers = {}
-        handler.wfile = __import__("io").BytesIO()
-        handler.send_response = MagicMock()
-        handler.send_header = MagicMock()
-        handler.end_headers = MagicMock()
-        handler.do_GET()
-        handler.send_response.assert_called_with(200)
-        search_payload = json.loads(handler.wfile.getvalue().decode("utf-8"))
+        resp = client.get("/api/places/search?q=Market&remote=0")
+        self.assertEqual(resp.status_code, 200)
+        search_payload = resp.json()
         self.assertGreaterEqual(search_payload["count"], 1)
 
         # GET /api/places/presets
-        handler2 = SafeGuardRequestHandler.__new__(SafeGuardRequestHandler)
-        handler2.command = "GET"
-        handler2.path = "/api/places/presets"
-        handler2.request_version = "HTTP/1.1"
-        handler2.headers = {}
-        handler2.wfile = __import__("io").BytesIO()
-        handler2.send_response = MagicMock()
-        handler2.send_header = MagicMock()
-        handler2.end_headers = MagicMock()
-        handler2.do_GET()
-        handler2.send_response.assert_called_with(200)
-        presets_payload = json.loads(handler2.wfile.getvalue().decode("utf-8"))
+        resp2 = client.get("/api/places/presets")
+        self.assertEqual(resp2.status_code, 200)
+        presets_payload = resp2.json()
         self.assertGreaterEqual(presets_payload["count"], 3)
 
         # POST /api/routes/calculate with night_mode=True
-        body_bytes = json.dumps({
-            "origin": {"latitude": 12.9716, "longitude": 77.5946},
-            "destination": {"latitude": 12.9780, "longitude": 77.6010},
-            "night_mode": True,
-        }).encode("utf-8")
-        handler3 = SafeGuardRequestHandler.__new__(SafeGuardRequestHandler)
-        handler3.command = "POST"
-        handler3.path = "/api/routes/calculate"
-        handler3.request_version = "HTTP/1.1"
-        handler3.headers = {"Content-Length": str(len(body_bytes)), "Content-Type": "application/json"}
-        handler3.rfile = __import__("io").BytesIO(body_bytes)
-        handler3.wfile = __import__("io").BytesIO()
-        handler3.send_response = MagicMock()
-        handler3.send_header = MagicMock()
-        handler3.end_headers = MagicMock()
-        handler3.do_POST()
-        handler3.send_response.assert_called_with(200)
-        calc_payload = json.loads(handler3.wfile.getvalue().decode("utf-8"))
+        resp3 = client.post(
+            "/api/routes/calculate",
+            json={
+                "origin": {"latitude": 12.9716, "longitude": 77.5946},
+                "destination": {"latitude": 12.9780, "longitude": 77.6010},
+                "night_mode": True,
+            },
+        )
+        self.assertEqual(resp3.status_code, 200)
+        calc_payload = resp3.json()
         self.assertTrue(calc_payload["query"]["night_mode"])
         self.assertIn("nearest_help_spot", calc_payload["routes"][0]["street_observation"])
 
     def test_static_frontend_index_served(self):
-        handler = SafeGuardRequestHandler.__new__(SafeGuardRequestHandler)
-        handler.command = "GET"
-        handler.path = "/"
-        handler.request_version = "HTTP/1.1"
-        handler.headers = {}
-        handler.wfile = __import__("io").BytesIO()
-        handler.send_response = MagicMock()
-        handler.send_header = MagicMock()
-        handler.end_headers = MagicMock()
-        handler.do_GET()
-        handler.send_response.assert_called_with(200)
-        body = handler.wfile.getvalue().decode("utf-8")
-        self.assertIn("SafeGuard", body)
+        client = TestClient(create_app(enable_scheduler=False))
+        resp = client.get("/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("SafeGuard", resp.text)
 
     def test_admin_spa_route_and_check_endpoint(self):
         import os
 
+        client = TestClient(create_app(enable_scheduler=False))
+
         # 1. GET /admin serves SPA index.html
-        handler = SafeGuardRequestHandler.__new__(SafeGuardRequestHandler)
-        handler.command = "GET"
-        handler.path = "/admin"
-        handler.request_version = "HTTP/1.1"
-        handler.headers = {}
-        handler.wfile = __import__("io").BytesIO()
-        handler.send_response = MagicMock()
-        handler.send_header = MagicMock()
-        handler.end_headers = MagicMock()
-        handler.do_GET()
-        handler.send_response.assert_called_with(200)
-        self.assertIn("SafeGuard", handler.wfile.getvalue().decode("utf-8"))
+        resp = client.get("/admin")
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("SafeGuard", resp.text)
 
         # 2. GET /api/admin/check enforces X-Admin-Key
         orig_key = os.environ.get("SAFEGUARD_ADMIN_KEY")
@@ -191,32 +151,13 @@ class TestNightModeAndPlaces(unittest.TestCase):
             os.environ.pop("SAFEGUARD_ALLOW_INSECURE_ADMIN", None)
 
             # Wrong key -> 401
-            h_bad = SafeGuardRequestHandler.__new__(SafeGuardRequestHandler)
-            h_bad.command = "GET"
-            h_bad.path = "/api/admin/check"
-            h_bad.request_version = "HTTP/1.1"
-            h_bad.headers = {"X-Admin-Key": "wrong"}
-            h_bad.wfile = __import__("io").BytesIO()
-            h_bad.send_response = MagicMock()
-            h_bad.send_header = MagicMock()
-            h_bad.end_headers = MagicMock()
-            h_bad.do_GET()
-            h_bad.send_response.assert_called_with(401)
+            r_bad = client.get("/api/admin/check", headers={"X-Admin-Key": "wrong"})
+            self.assertEqual(r_bad.status_code, 401)
 
             # Matching key -> 200 authorized
-            h_ok = SafeGuardRequestHandler.__new__(SafeGuardRequestHandler)
-            h_ok.command = "GET"
-            h_ok.path = "/api/admin/check"
-            h_ok.request_version = "HTTP/1.1"
-            h_ok.headers = {"X-Admin-Key": "secret-mod-key"}
-            h_ok.wfile = __import__("io").BytesIO()
-            h_ok.send_response = MagicMock()
-            h_ok.send_header = MagicMock()
-            h_ok.end_headers = MagicMock()
-            h_ok.do_GET()
-            h_ok.send_response.assert_called_with(200)
-            ok_payload = json.loads(h_ok.wfile.getvalue().decode("utf-8"))
-            self.assertTrue(ok_payload["authorized"])
+            r_ok = client.get("/api/admin/check", headers={"X-Admin-Key": "secret-mod-key"})
+            self.assertEqual(r_ok.status_code, 200)
+            self.assertTrue(r_ok.json()["authorized"])
         finally:
             if orig_key is None:
                 os.environ.pop("SAFEGUARD_ADMIN_KEY", None)

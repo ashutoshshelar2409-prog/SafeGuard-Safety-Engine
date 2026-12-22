@@ -13,14 +13,12 @@ These backend tests prove the *server-side* half of the contract:
     via the shared DOM builder.
 """
 
-import io
-import json
 import os
 import unittest
-from unittest.mock import MagicMock, patch
 
-from src.api.server import SafeGuardRequestHandler
-from src.models.community_report import IncidentCategory, ReviewStatus
+from fastapi.testclient import TestClient
+
+from src.api.app import create_app
 from src.services.community_service import CommunityReportService
 from src.storage.report_store import ReportStore
 
@@ -43,7 +41,7 @@ class TestPopupXssSafety(unittest.TestCase):
     def setUp(self):
         self.store = ReportStore(persistence_file=None, seed_file=None)
         self.service = CommunityReportService(store=self.store)
-        SafeGuardRequestHandler.report_service = self.service
+        self.client = TestClient(create_app(report_service=self.service, enable_scheduler=False))
         self._orig = os.environ.get("SAFEGUARD_ALLOW_INSECURE_ADMIN")
         os.environ["SAFEGUARD_ALLOW_INSECURE_ADMIN"] = "1"
 
@@ -98,10 +96,9 @@ class TestPopupXssSafety(unittest.TestCase):
                 self._submit_and_approve(payload)
 
         # Fetch all approved reports via the public API
-        handler = self._handler("GET", "/api/reports")
-        handler.do_GET()
-        handler.send_response.assert_called_with(200)
-        res = json.loads(handler.wfile.getvalue().decode("utf-8"))
+        resp = self.client.get("/api/reports")
+        self.assertEqual(resp.status_code, 200)
+        res = resp.json()
 
         returned_descriptions = {r["description"] for r in res["reports"]}
         for payload in XSS_PAYLOADS:
@@ -117,9 +114,7 @@ class TestPopupXssSafety(unittest.TestCase):
         xss = '<script>alert(document.cookie)</script>'
         report = self._submit_and_approve(xss)
 
-        handler = self._handler("GET", "/api/reports")
-        handler.do_GET()
-        res = json.loads(handler.wfile.getvalue().decode("utf-8"))
+        res = self.client.get("/api/reports").json()
 
         match = [r for r in res["reports"] if r["report_id"] == report.report_id]
         self.assertEqual(len(match), 1)
@@ -135,10 +130,9 @@ class TestPopupXssSafety(unittest.TestCase):
             "longitude": 77.2090,
         })
 
-        handler = self._handler("GET", "/api/admin/reports")
-        handler.do_GET()
-        handler.send_response.assert_called_with(200)
-        res = json.loads(handler.wfile.getvalue().decode("utf-8"))
+        resp = self.client.get("/api/admin/reports")
+        self.assertEqual(resp.status_code, 200)
+        res = resp.json()
 
         match = [r for r in res["reports"] if r["report_id"] == report.report_id]
         self.assertEqual(len(match), 1)
@@ -156,9 +150,7 @@ class TestPopupXssSafety(unittest.TestCase):
         })
         self.service.update_review_status(report.report_id, "verified")
 
-        handler = self._handler("GET", "/api/reports")
-        handler.do_GET()
-        res = json.loads(handler.wfile.getvalue().decode("utf-8"))
+        res = self.client.get("/api/reports").json()
 
         match = [r for r in res["reports"] if r["report_id"] == report.report_id]
         self.assertEqual(len(match), 1)

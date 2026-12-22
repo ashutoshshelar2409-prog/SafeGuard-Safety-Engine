@@ -6,11 +6,12 @@ venv/
 env/
 data/processed/*
 !data/processed/.gitkeep
+data/*.db
+data/uploads/
+logs/
+web/
 .env
 bugkiller.md
 frontend/node_modules/
-
-data/uploads/
-data/safeguard.db*
-logs/
+frontend/dist/
 MINIBRAIN/

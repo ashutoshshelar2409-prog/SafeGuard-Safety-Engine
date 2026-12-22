@@ -73,7 +73,7 @@ class RouteRequest:
     destination: Coordinate
     alternatives: bool = True
     profile: str = "driving"  # e.g., 'driving', 'walking', 'foot'
-    max_alternatives: int = 3
+    max_alternatives: int = 5
     night_mode: bool = False
 
     def __post_init__(self):
@@ -94,7 +94,7 @@ class RouteRequest:
             destination=Coordinate.from_any(dest_raw),
             alternatives=bool(data.get("alternatives", True)),
             profile=str(data.get("profile", "driving")),
-            max_alternatives=int(data.get("max_alternatives", 3)),
+            max_alternatives=int(data.get("max_alternatives", 5)),
             night_mode=bool(data.get("night_mode", False)),
         )
 

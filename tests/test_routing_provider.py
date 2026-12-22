@@ -132,9 +132,44 @@ class TestRoutingProvider(unittest.TestCase):
     def test_mock_routing_provider(self):
         provider = MockRoutingProvider()
         routes = provider.get_routes(self.request)
-        self.assertEqual(len(routes), 2)
-        self.assertGreater(len(routes[0].coordinates), 0)
-        self.assertGreater(len(routes[1].coordinates), 0)
+        self.assertEqual(len(routes), 4)
+        self.assertGreaterEqual(len(routes), 3)
+        self.assertLessEqual(len(routes), 5)
+        for r in routes:
+            self.assertGreater(len(r.coordinates), 0)
+
+    @patch("urllib.request.urlopen")
+    def test_osrm_detour_waypoints_produce_three_to_five_routes(self, mock_urlopen):
+        """When direct OSRM returns only 1 route, detour waypoints yield 3-5 distinct routes."""
+        def fake_urlopen(req, timeout=10):
+            url = req.full_url
+            # Extract via-point or direct signature to return distinct geometries
+            if url.count(";") == 2:
+                # 3 points -> detour query
+                parts = url.split("/route/v1/driving/")[1].split("?")[0].split(";")
+                via_lon, via_lat = [float(x) for x in parts[1].split(",")]
+                coords = [[77.5946, 12.9716], [via_lon, via_lat], [77.6100, 12.9850]]
+                dist = 3600.0 + abs(via_lat - 12.978) * 100000
+            else:
+                coords = [[77.5946, 12.9716], [77.6020, 12.9780], [77.6100, 12.9850]]
+                dist = 3200.0
+
+            resp = MagicMock()
+            resp.getcode.return_value = 200
+            resp.read.return_value = json.dumps({
+                "code": "Ok",
+                "routes": [{"distance": dist, "duration": dist / 5.0, "geometry": {"coordinates": coords}}],
+            }).encode("utf-8")
+            ctx = MagicMock()
+            ctx.__enter__.return_value = resp
+            return ctx
+
+        mock_urlopen.side_effect = fake_urlopen
+        provider = OSRMProvider()
+        routes = provider.get_routes(self.request)
+        self.assertGreaterEqual(len(routes), 3)
+        self.assertLessEqual(len(routes), 5)
+        self.assertEqual([r.route_id for r in routes], [f"route_{i}" for i in range(1, len(routes) + 1)])
 
 
 if __name__ == "__main__":

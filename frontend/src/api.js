@@ -92,19 +92,13 @@ export async function submitReport({
   longitude,
   severity = 2,
   image_data = null,
-  reporter = null,
-  clerkUserId = null,
 }) {
-  const headers = { "Content-Type": "application/json" };
-  if (clerkUserId) headers["X-Clerk-User-Id"] = clerkUserId;
-
   const body = { category, description, latitude, longitude, severity };
   if (image_data) body.image_data = image_data;
-  if (reporter) body.reporter = reporter;
 
   const res = await fetch(`${API_BASE}/reports`, {
     method: "POST",
-    headers,
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
   return parseJsonResponse(res);
@@ -117,48 +111,6 @@ export async function reviewReport({ reportId, status, category, severity, admin
     method: "PATCH",
     headers,
     body: JSON.stringify({ status, category, severity }),
-  });
-  return parseJsonResponse(res);
-}
-
-// ── Rewards & Leaderboard ───────────────────────────────────────────────────
-
-export async function fetchLeaderboard(limit = 20) {
-  const res = await fetch(`${API_BASE}/leaderboard?limit=${limit}`);
-  return parseJsonResponse(res);
-}
-
-export async function fetchMyRewards(clerkUserId) {
-  if (!clerkUserId) return null;
-  const res = await fetch(`${API_BASE}/rewards/me`, {
-    headers: { "X-Clerk-User-Id": clerkUserId },
-  });
-  return parseJsonResponse(res);
-}
-
-export async function claimCoupon(clerkUserId) {
-  const res = await fetch(`${API_BASE}/rewards/claim-coupon`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Clerk-User-Id": clerkUserId,
-    },
-    body: JSON.stringify({}),
-  });
-  return parseJsonResponse(res);
-}
-
-export async function syncUser({ clerkUserId, displayName, email, avatarUrl }) {
-  if (!clerkUserId) return null;
-  const res = await fetch(`${API_BASE}/users/sync`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      clerk_user_id: clerkUserId,
-      display_name: displayName || "SafeGuard User",
-      email: email || "",
-      avatar_url: avatarUrl || "",
-    }),
   });
   return parseJsonResponse(res);
 }

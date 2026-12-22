@@ -1,79 +1,28 @@
-import React, { Suspense, lazy } from "react";
+import React from "react";
+import { SignInButton, UserButton, useUser } from "@clerk/react";
 
-// Lazy-load the Clerk-specific inner component
-const ClerkUI = lazy(() =>
-  import("@clerk/react")
-    .then((mod) => ({
-      default: function ClerkButtonImpl({ userStats, onShowLeaderboard }) {
-        const { useUser, SignInButton, UserButton } = mod;
-        return <ClerkButtonCore useUser={useUser} SignInButton={SignInButton} UserButton={UserButton} userStats={userStats} onShowLeaderboard={onShowLeaderboard} />;
-      },
-    }))
-    .catch(() => ({ default: () => null }))
-);
-
-function ClerkButtonCore({ useUser, SignInButton, UserButton, userStats, onShowLeaderboard }) {
+function ClerkAuthInner() {
   const { isSignedIn } = useUser();
 
   if (!isSignedIn) {
     return (
       <SignInButton mode="modal">
-        <button type="button" className="pill-btn" title="Sign in to earn points">
+        <button type="button" className="pill-btn" title="Sign in">
           Sign in
         </button>
       </SignInButton>
     );
   }
 
-  const pts = userStats?.points ?? null;
-  const tier = userStats?.tier ?? null;
-
-  return (
-    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-      {pts !== null && (
-        <button
-          type="button"
-          className="pill-btn"
-          style={{ fontSize: "0.75rem", padding: "4px 10px", gap: 4 }}
-          onClick={onShowLeaderboard}
-          title={`${tier || "Scout"} · ${pts} pts`}
-        >
-          🏆 {pts} pts
-        </button>
-      )}
-      <UserButton afterSignOutUrl="/" />
-    </div>
-  );
+  return <UserButton afterSignOutUrl="/" />;
 }
 
 /**
- * AuthButton – shows Clerk sign-in/sign-up or the user avatar + points.
- * Falls back to a trophy icon if Clerk is not enabled.
+ * AuthButton – shows Clerk sign-in or the user avatar when Clerk is enabled.
  */
-export default function AuthButton({ clerkEnabled, userStats, onShowLeaderboard }) {
+export default function AuthButton({ clerkEnabled }) {
   if (!clerkEnabled) {
-    return (
-      <button
-        type="button"
-        className="avatar-btn"
-        title="Leaderboard"
-        onClick={onShowLeaderboard}
-        aria-label="Open leaderboard"
-      >
-        🏆
-      </button>
-    );
+    return null;
   }
-
-  return (
-    <Suspense
-      fallback={
-        <button type="button" className="avatar-btn" onClick={onShowLeaderboard}>
-          🏆
-        </button>
-      }
-    >
-      <ClerkUI userStats={userStats} onShowLeaderboard={onShowLeaderboard} />
-    </Suspense>
-  );
+  return <ClerkAuthInner />;
 }

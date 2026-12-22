@@ -13,26 +13,21 @@ import {
   Search,
   Shield,
   Sun,
-  Trophy,
   X,
 } from "lucide-react";
 import {
   calculateRoutes,
   compareExactRoutes,
-  fetchMyRewards,
   fetchPresets,
   fetchReports,
   getEventsUrl,
   searchPlaces,
   submitReport,
-  syncUser,
 } from "./api";
 import logo from "./assets/logo.png";
 import AdminPortal from "./components/AdminPortal";
 import AuthButton from "./components/AuthButton";
-import Leaderboard from "./components/Leaderboard";
 import ReportModal from "./components/ReportModal";
-import RewardsBar from "./components/RewardsBar";
 import RouteCard from "./components/RouteCard";
 import RouteMap from "./components/RouteMap";
 
@@ -186,48 +181,6 @@ export default function App({ clerkEnabled = false }) {
   const [verificationBanner, setVerificationBanner] = useState(null);
   const [highlightedRouteIds, setHighlightedRouteIds] = useState([]);
   const [toast, setToast] = useState("");
-
-  // ── Clerk / rewards state ──────────────────────────────────────────────────
-  const [clerkUser, setClerkUser] = useState(null);
-  const [userStats, setUserStats] = useState(null);
-  const [leaderboardOpen, setLeaderboardOpen] = useState(false);
-
-  // Listen to Clerk's global user object
-  useEffect(() => {
-    if (!clerkEnabled) return;
-    let interval;
-    const check = () => {
-      const c = window.Clerk;
-      if (c) {
-        setClerkUser(c.user || null);
-        clearInterval(interval);
-        // Also set up listener for sign-in/out
-        c.addListener?.((resources) => {
-          setClerkUser(resources.user || null);
-        });
-      }
-    };
-    interval = setInterval(check, 300);
-    check();
-    return () => clearInterval(interval);
-  }, [clerkEnabled]);
-
-  // Sync user to backend + fetch rewards when Clerk user changes
-  useEffect(() => {
-    if (!clerkEnabled || !clerkUser) { setUserStats(null); return; }
-    const uid = clerkUser.id;
-    // Sync profile
-    syncUser({
-      clerkUserId: uid,
-      displayName: clerkUser.fullName || clerkUser.username || "SafeGuard User",
-      email: clerkUser.primaryEmailAddress?.emailAddress || "",
-      avatarUrl: clerkUser.imageUrl || "",
-    }).catch(() => {});
-    // Fetch rewards
-    fetchMyRewards(uid)
-      .then((data) => setUserStats(data || null))
-      .catch(() => setUserStats(null));
-  }, [clerkEnabled, clerkUser]);
 
   const routeCacheRef = useRef(new Map());
   const isAdminRoute = pathname === "/admin" || pathname.startsWith("/admin/");
@@ -469,12 +422,7 @@ export default function App({ clerkEnabled = false }) {
     await submitReport(payload);
     routeCacheRef.current.clear();
     await refreshReports();
-    // Refresh rewards after submission
-    if (clerkUser?.id) {
-      fetchMyRewards(clerkUser.id).then(setUserStats).catch(() => {});
-    }
-    const pts = 10 + (payload.image_data ? 15 : 0);
-    showToast(`Thank you! Your report was submitted. ${clerkUser ? `🎯 +${pts} pts earned!` : "It will be reviewed by a moderator."}`);
+    showToast("Thank you! Your report was submitted for moderator review.");
   };
 
   const pendingVerificationRef = useRef(null);
@@ -585,17 +533,6 @@ export default function App({ clerkEnabled = false }) {
           <span>Report</span>
         </button>
 
-        {/* Leaderboard rail button */}
-        <button
-          type="button"
-          className={`rail-item ${leaderboardOpen ? "active" : ""}`}
-          onClick={() => setLeaderboardOpen(true)}
-          title="Leaderboard & Rewards"
-        >
-          <Trophy size={18} />
-          <span>Rewards</span>
-        </button>
-
         <div className="rail-spacer" />
 
         <button
@@ -636,12 +573,7 @@ export default function App({ clerkEnabled = false }) {
           Report Spot
         </button>
 
-        {/* Auth button (Clerk or leaderboard trophy) */}
-        <AuthButton
-          clerkEnabled={clerkEnabled}
-          userStats={userStats}
-          onShowLeaderboard={() => setLeaderboardOpen(true)}
-        />
+        <AuthButton clerkEnabled={clerkEnabled} />
       </div>
 
       {/* Pick-on-map helper banner */}
@@ -771,10 +703,6 @@ export default function App({ clerkEnabled = false }) {
               </button>
             </div>
 
-            {/* Rewards bar in directions panel when signed in */}
-            {userStats && (
-              <RewardsBar stats={userStats} onOpenLeaderboard={() => setLeaderboardOpen(true)} />
-            )}
           </section>
         )}
 
@@ -901,15 +829,6 @@ export default function App({ clerkEnabled = false }) {
         pickedLocation={pickedLocation}
         onRequestMapPick={handleRequestMapPick}
         onSubmit={handleSubmitReport}
-        clerkUser={clerkUser}
-      />
-
-      {/* Leaderboard modal */}
-      <Leaderboard
-        isOpen={leaderboardOpen}
-        onClose={() => setLeaderboardOpen(false)}
-        clerkUserId={clerkUser?.id || null}
-        clerkEnabled={clerkEnabled}
       />
 
       {/* Toast */}

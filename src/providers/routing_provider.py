@@ -6,13 +6,14 @@ for SafeGuard's Safety Engine.
 """
 
 from abc import ABC, abstractmethod
+from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
 import math
 import os
 import urllib.error
 import urllib.request
-from typing import List, Optional
+from typing import Any, List, Optional, Tuple
 
 from src.models.route import Route
 from src.models.route_request import Coordinate, RouteRequest
@@ -133,28 +134,31 @@ class OSRMProvider(RoutingProvider):
             )
         return self.PROFILE_MAP.get(prof_key, "driving")
 
-    def _build_url(self, request: RouteRequest) -> str:
+    def _build_url(self, request: RouteRequest, via: Optional[Coordinate] = None) -> str:
         """Build OSRM route request URL with proper coordinate order (lon,lat)."""
         mode = self._resolve_profile(request.profile)
-        # OSRM coordinate syntax: {lon1},{lat1};{lon2},{lat2}
-        coords_str = (
-            f"{request.origin.longitude:.6f},{request.origin.latitude:.6f};"
-            f"{request.destination.longitude:.6f},{request.destination.latitude:.6f}"
-        )
-        alt_param = "true" if request.alternatives else "false"
+        if via is not None:
+            coords_str = (
+                f"{request.origin.longitude:.6f},{request.origin.latitude:.6f};"
+                f"{via.longitude:.6f},{via.latitude:.6f};"
+                f"{request.destination.longitude:.6f},{request.destination.latitude:.6f}"
+            )
+            alt_param = "false"
+        else:
+            # OSRM coordinate syntax: {lon1},{lat1};{lon2},{lat2}
+            coords_str = (
+                f"{request.origin.longitude:.6f},{request.origin.latitude:.6f};"
+                f"{request.destination.longitude:.6f},{request.destination.latitude:.6f}"
+            )
+            alt_param = "3" if request.alternatives else "false"
         # Request full GeoJSON geometries so coordinates are exact
         return (
             f"{self.base_url}/route/v1/{mode}/{coords_str}"
             f"?overview=full&geometries=geojson&alternatives={alt_param}&steps=false"
         )
 
-    def get_routes(self, request: RouteRequest) -> List[Route]:
-        """
-        Fetches route alternatives from the live OSRM service.
-        Extracts distance (converted to km), duration (converted to minutes),
-        and normalizes GeoJSON coordinates ([lon, lat] -> {'latitude': lat, 'longitude': lon}).
-        """
-        url = self._build_url(request)
+    def _fetch_osrm_routes(self, url: str) -> List[Route]:
+        """Execute a single OSRM HTTP request and normalize returned Route objects."""
         headers = {
             "User-Agent": self.user_agent,
             "Accept": "application/json"
@@ -188,11 +192,9 @@ class OSRMProvider(RoutingProvider):
         if not raw_routes:
             raise NoRouteFoundError("OSRM response contained no routes.")
 
-        routes: List[Route] = []
-        for idx, r in enumerate(raw_routes[:request.max_alternatives]):
-            # Distance in OSRM is meters -> convert to kilometers
+        parsed: List[Route] = []
+        for idx, r in enumerate(raw_routes):
             dist_km = round(float(r.get("distance", 0.0)) / 1000.0, 3)
-            # Duration in OSRM is seconds -> convert to minutes
             seconds = r.get("duration")
             if not isinstance(seconds, (int, float)) or not math.isfinite(seconds) or seconds < 0:
                 raise RoutingAPIError("Routing provider returned an invalid travel duration.")
@@ -201,10 +203,6 @@ class OSRMProvider(RoutingProvider):
             geometry = r.get("geometry", {})
             geo_coords = geometry.get("coordinates", [])
 
-            # CRITICAL COORDINATE NORMALIZATION:
-            # GeoJSON geometry coordinates are [longitude, latitude].
-            # Member 1's Route model requires {'latitude': lat, 'longitude': lon}.
-            # We explicitly map longitude to lon and latitude to lat here.
             normalized_coords = []
             for point in geo_coords:
                 if isinstance(point, (list, tuple)) and len(point) >= 2:
@@ -215,16 +213,107 @@ class OSRMProvider(RoutingProvider):
             if len(normalized_coords) < 2:
                 raise RoutingAPIError("Routing provider returned incomplete route geometry.")
 
-            route_id = f"route_{idx + 1}"
-            route = Route(
-                route_id=route_id,
-                distance_km=dist_km,
-                duration_minutes=dur_mins,
-                coordinates=normalized_coords
+            parsed.append(
+                Route(
+                    route_id=f"route_{idx + 1}",
+                    distance_km=dist_km,
+                    duration_minutes=dur_mins,
+                    coordinates=normalized_coords,
+                )
             )
-            routes.append(route)
+        return parsed
 
-        return routes
+    @staticmethod
+    def _route_signature(route: Route) -> Tuple[Any, ...]:
+        """Coarse geometric signature to filter identical detour routes."""
+        coords = route.coordinates
+        mid = coords[len(coords) // 2]
+        q1 = coords[len(coords) // 4]
+        q3 = coords[(3 * len(coords)) // 4]
+        return (
+            round(route.distance_km, 2),
+            round(q1["latitude"], 4),
+            round(q1["longitude"], 4),
+            round(mid["latitude"], 4),
+            round(mid["longitude"], 4),
+            round(q3["latitude"], 4),
+            round(q3["longitude"], 4),
+        )
+
+    @staticmethod
+    def _detour_waypoints(origin: Coordinate, destination: Coordinate) -> List[Coordinate]:
+        """Compute left/right perpendicular midpoint detours to discover 3-5 distinct routes."""
+        dlat = destination.latitude - origin.latitude
+        dlon = destination.longitude - origin.longitude
+        chord = math.hypot(dlat, dlon)
+        if chord < 1e-4:
+            return []
+
+        perp_lat = -dlon / chord
+        perp_lon = dlat / chord
+        mid_lat = (origin.latitude + destination.latitude) / 2.0
+        mid_lon = (origin.longitude + destination.longitude) / 2.0
+
+        waypoints: List[Coordinate] = []
+        for scale in (0.20, -0.20, 0.35, -0.35):
+            offset = max(0.0015, min(0.012, chord * abs(scale))) * (1 if scale > 0 else -1)
+            cand_lat = max(-89.9, min(89.9, mid_lat + perp_lat * offset))
+            cand_lon = max(-179.9, min(179.9, mid_lon + perp_lon * offset))
+            waypoints.append(Coordinate(latitude=cand_lat, longitude=cand_lon))
+        return waypoints
+
+    def get_routes(self, request: RouteRequest) -> List[Route]:
+        """
+        Fetches up to `request.max_alternatives` (3-5) distinct route alternatives from OSRM.
+        When direct OSRM returns fewer than 3 routes, queries perpendicular detour waypoints
+        in parallel to surface additional real street alternatives.
+        """
+        primary_routes = self._fetch_osrm_routes(self._build_url(request))
+        if not request.alternatives:
+            return primary_routes[:1]
+
+        limit = max(1, min(5, request.max_alternatives))
+        unique: List[Route] = []
+        seen = set()
+        for r in primary_routes:
+            sig = self._route_signature(r)
+            if sig not in seen:
+                seen.add(sig)
+                unique.append(r)
+
+        target_min = min(limit, 3)
+        if len(unique) < target_min:
+            waypoints = self._detour_waypoints(request.origin, request.destination)
+            if waypoints:
+                def _query_via(wp: Coordinate) -> List[Route]:
+                    try:
+                        return self._fetch_osrm_routes(self._build_url(request, via=wp))
+                    except RoutingError:
+                        return []
+
+                with ThreadPoolExecutor(max_workers=min(4, len(waypoints))) as pool:
+                    for batch in pool.map(_query_via, waypoints):
+                        for r in batch:
+                            sig = self._route_signature(r)
+                            if sig not in seen:
+                                seen.add(sig)
+                                unique.append(r)
+                                if len(unique) >= limit:
+                                    break
+                        if len(unique) >= limit:
+                            break
+
+        result: List[Route] = []
+        for idx, r in enumerate(unique[:limit]):
+            result.append(
+                Route(
+                    route_id=f"route_{idx + 1}",
+                    distance_km=r.distance_km,
+                    duration_minutes=r.duration_minutes,
+                    coordinates=r.coordinates,
+                )
+            )
+        return result
 
 
 class MockRoutingProvider(RoutingProvider):
@@ -247,37 +336,42 @@ class MockRoutingProvider(RoutingProvider):
         if self.routes_to_return:
             return self.routes_to_return
 
-        # Generate 2 deterministic distinct alternative routes connecting origin & destination
+        # Generate 4 deterministic distinct alternative routes connecting origin & destination
         lat1, lon1 = request.origin.latitude, request.origin.longitude
         lat2, lon2 = request.destination.latitude, request.destination.longitude
+        mid_lat = (lat1 + lat2) / 2
+        mid_lon = (lon1 + lon2) / 2
 
-        # Alternative 1: Direct path
         coords_alt1 = [
             {"latitude": lat1, "longitude": lon1},
             {"latitude": round((lat1 * 2 + lat2) / 3, 6), "longitude": round((lon1 * 2 + lon2) / 3, 6)},
             {"latitude": round((lat1 + lat2 * 2) / 3, 6), "longitude": round((lon1 + lon2 * 2) / 3, 6)},
             {"latitude": lat2, "longitude": lon2},
         ]
-        # Alternative 2: Curved detour path (e.g. via main road)
-        mid_lat = (lat1 + lat2) / 2 + 0.003
-        mid_lon = (lon1 + lon2) / 2 + 0.003
         coords_alt2 = [
             {"latitude": lat1, "longitude": lon1},
-            {"latitude": round(mid_lat, 6), "longitude": round(mid_lon, 6)},
+            {"latitude": round(mid_lat + 0.003, 6), "longitude": round(mid_lon + 0.003, 6)},
+            {"latitude": lat2, "longitude": lon2},
+        ]
+        coords_alt3 = [
+            {"latitude": lat1, "longitude": lon1},
+            {"latitude": round(mid_lat - 0.003, 6), "longitude": round(mid_lon - 0.003, 6)},
+            {"latitude": lat2, "longitude": lon2},
+        ]
+        coords_alt4 = [
+            {"latitude": lat1, "longitude": lon1},
+            {"latitude": round(mid_lat + 0.005, 6), "longitude": round(mid_lon - 0.002, 6)},
             {"latitude": lat2, "longitude": lon2},
         ]
 
-        route1 = Route(
-            route_id="route_1",
-            distance_km=3.2,
-            duration_minutes=12.0,
-            coordinates=coords_alt1
-        )
-        route2 = Route(
-            route_id="route_2",
-            distance_km=3.8,
-            duration_minutes=16.0,
-            coordinates=coords_alt2
-        )
+        candidates = [
+            Route(route_id="route_1", distance_km=3.2, duration_minutes=12.0, coordinates=coords_alt1),
+            Route(route_id="route_2", distance_km=3.8, duration_minutes=16.0, coordinates=coords_alt2),
+            Route(route_id="route_3", distance_km=4.1, duration_minutes=17.5, coordinates=coords_alt3),
+            Route(route_id="route_4", distance_km=4.5, duration_minutes=19.0, coordinates=coords_alt4),
+        ]
 
-        return [route1, route2] if request.alternatives else [route1]
+        if not request.alternatives:
+            return candidates[:1]
+        limit = max(1, min(5, request.max_alternatives))
+        return candidates[:limit]

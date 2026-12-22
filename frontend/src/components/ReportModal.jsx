@@ -35,7 +35,6 @@ export default function ReportModal({
   pickedLocation,
   onRequestMapPick,
   onSubmit,
-  clerkUser = null,
 }) {
   const dialogRef = useRef(null);
   const fileInputRef = useRef(null);
@@ -46,8 +45,6 @@ export default function ReportModal({
   const [noteInvalid, setNoteInvalid] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [serverError, setServerError] = useState("");
-
-  // Image state
   const [imageDataUrl, setImageDataUrl] = useState(null);
   const [imageError, setImageError] = useState("");
 
@@ -75,11 +72,6 @@ export default function ReportModal({
       setImageError("Could not read the image file.");
     }
     e.target.value = "";
-  };
-
-  const handleRemoveImage = () => {
-    setImageDataUrl(null);
-    setImageError("");
   };
 
   const handleUseMySpot = () => {
@@ -125,19 +117,9 @@ export default function ReportModal({
       if (imageDataUrl) {
         payload.image_data = imageDataUrl;
       }
-      if (clerkUser) {
-        payload.reporter = {
-          clerk_user_id: clerkUser.id,
-          display_name: clerkUser.fullName || clerkUser.username || "SafeGuard User",
-          email: clerkUser.primaryEmailAddress?.emailAddress || "",
-          avatar_url: clerkUser.imageUrl || "",
-        };
-        payload.clerkUserId = clerkUser.id;
-      }
 
       await onSubmit(payload);
 
-      // Reset form
       setDescription("");
       setNoteInvalid(false);
       setImageDataUrl(null);
@@ -149,8 +131,6 @@ export default function ReportModal({
       setSubmitting(false);
     }
   };
-
-  const pointsPreview = 10 + (imageDataUrl ? 15 : 0);
 
   return (
     <dialog
@@ -172,15 +152,9 @@ export default function ReportModal({
         </div>
 
         <p className="dialog-sub">
-          Your name, phone, and device are never stored. Reports help other walkers once verified.
-          {clerkUser && (
-            <span style={{ color: "var(--mint)", marginLeft: 4 }}>
-              Reporting as <strong>{clerkUser.firstName || "you"}</strong> · earn {pointsPreview} pts
-            </span>
-          )}
+          Your name, phone, and device are never stored. Reports help other walkers once verified by a moderator.
         </p>
 
-        {/* Category grid */}
         <div className="category-grid" role="group" aria-label="Issue type">
           {CATEGORIES.map((cat) => {
             const Icon = cat.icon;
@@ -198,7 +172,6 @@ export default function ReportModal({
           })}
         </div>
 
-        {/* Location row */}
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
           <button
             type="button"
@@ -219,7 +192,6 @@ export default function ReportModal({
         </div>
 
         <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          {/* Severity + description */}
           <div className="field">
             <label>
               Severity{" "}
@@ -258,13 +230,9 @@ export default function ReportModal({
             </div>
           </div>
 
-          {/* ── Image Upload ── */}
           <div>
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
-              <span style={{ fontSize: "0.82rem", fontWeight: 600 }}>Add a photo</span>
-              <span style={{ fontSize: "0.72rem", color: "var(--mint)", fontWeight: 600 }}>
-                📷 +15 bonus pts
-              </span>
+              <span style={{ fontSize: "0.82rem", fontWeight: 600 }}>Add a photo (optional)</span>
               <span style={{ fontSize: "0.68rem", color: "var(--muted)" }}>(JPEG/PNG/WebP ≤ 1.5 MB)</span>
             </div>
 
@@ -283,7 +251,7 @@ export default function ReportModal({
                 />
                 <button
                   type="button"
-                  onClick={handleRemoveImage}
+                  onClick={() => { setImageDataUrl(null); setImageError(""); }}
                   style={{
                     position: "absolute",
                     top: 6,
@@ -335,22 +303,6 @@ export default function ReportModal({
           {serverError && (
             <div role="alert" style={{ color: "var(--coral)", fontSize: "0.82rem", fontWeight: 600 }}>
               {serverError}
-            </div>
-          )}
-
-          {/* Points preview */}
-          {clerkUser && (
-            <div style={{
-              padding: "7px 12px",
-              borderRadius: 10,
-              background: "rgba(26,115,232,0.08)",
-              border: "1px solid rgba(26,115,232,0.2)",
-              fontSize: "0.78rem",
-              color: "var(--gblue)",
-              fontWeight: 600,
-            }}>
-              🎯 You'll earn +{pointsPreview} pts for this report
-              {imageDataUrl && " (+15 for photo)"}
             </div>
           )}
 

@@ -9,15 +9,14 @@ Tests for Continuous Safety Updates:
 """
 
 import json
-import os
 import shutil
-import threading
-import urllib.request
 from pathlib import Path
 
+from fastapi.testclient import TestClient
 import pytest
 
-from src.api.server import create_server
+from src.api.app import create_app
+from src.models.community_report import CommunityReport, ReviewStatus
 from src.processing.dataset_updater import DatasetUpdater, compute_freshness_summary, deduplicate_rows
 from src.providers.mock_routing_provider import MockRoutingProvider
 from src.providers.overpass_provider import (
@@ -30,6 +29,8 @@ from src.providers.overpass_provider import (
 from src.services.event_bus import EventBus, format_sse_message
 from src.services.safety_engine import SafetyEngine
 from src.services.scheduler_service import SafetyUpdateScheduler
+from src.storage.report_store import ReportStore
+from src.storage.sqlite_report_store import SqliteReportStore
 
 
 def _seed_temp_data_dir(tmp_path: Path) -> Path:
@@ -220,75 +221,85 @@ def test_event_bus_and_sse_formatting():
 
 def test_server_freshness_confidence_and_sse_on_verification(monkeypatch):
     monkeypatch.setenv("SAFEGUARD_ADMIN_KEY", "test-admin-secret")
-    server = create_server(host="127.0.0.1", port=0, routing_provider=MockRoutingProvider())
-    port = server.server_address[1]
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    app = create_app(
+        report_store=ReportStore(persistence_file=None, seed_file=None),
+        routing_provider=MockRoutingProvider(),
+        enable_scheduler=False,
+    )
+    client = TestClient(app)
 
-    try:
-        # 1. Health includes data_freshness & sse_events module
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=5) as resp:
-            health = json.loads(resp.read().decode("utf-8"))
-        assert health["modules"]["sse_events"] == "active"
-        assert "data_freshness" in health
+    # 1. Health includes FastAPI metadata, data_freshness & sse_events module
+    health_resp = client.get("/api/health")
+    assert health_resp.status_code == 200
+    health = health_resp.json()
+    assert health["framework"] == "FastAPI"
+    assert health["modules"]["sse_events"] == "active"
+    assert "data_freshness" in health
 
-        # 2. Route comparison includes data_freshness & confidence
-        compare_body = json.dumps({
+    # 2. Route comparison includes data_freshness & confidence
+    compare_resp = client.post(
+        "/api/routes/compare",
+        json={
             "routes": [{
                 "route_id": "r1",
                 "distance_km": 1.2,
                 "duration_minutes": 15,
                 "coordinates": [{"latitude": 12.9716, "longitude": 77.5946}, {"latitude": 12.9750, "longitude": 77.5980}],
             }]
-        }).encode("utf-8")
-        req = urllib.request.Request(
-            f"http://127.0.0.1:{port}/api/routes/compare",
-            data=compare_body,
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            compared = json.loads(resp.read().decode("utf-8"))
-        assert "data_freshness" in compared
-        assert compared["confidence"]["level"] in ("high", "medium", "low")
+        },
+    )
+    assert compare_resp.status_code == 200
+    compared = compare_resp.json()
+    assert "data_freshness" in compared
+    assert compared["confidence"]["level"] in ("high", "medium", "low")
 
-        # 3. Moderator verification publishes privacy-safe SSE event
-        bus = server.RequestHandlerClass.event_bus
-        sub = bus.subscribe()
-        post_rep = json.dumps({
+    # 3. Moderator verification publishes privacy-safe SSE event
+    sub = app.state.event_bus.subscribe()
+    rep_resp = client.post(
+        "/api/reports",
+        json={
             "category": "poor_lighting",
             "description": "Dark alley near library gate",
             "latitude": 12.972,
             "longitude": 77.595,
             "severity": 3,
-            "reporter": {"clerk_user_id": "user_secret_123", "email": "private@example.com"},
-        }).encode("utf-8")
-        rep_req = urllib.request.Request(
-            f"http://127.0.0.1:{port}/api/reports",
-            data=post_rep,
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with urllib.request.urlopen(rep_req, timeout=5) as resp:
-            rep_id = json.loads(resp.read().decode("utf-8"))["report"]["report_id"]
+        },
+    )
+    assert rep_resp.status_code == 201
+    rep_id = rep_resp.json()["report"]["report_id"]
 
-        rev_req = urllib.request.Request(
-            f"http://127.0.0.1:{port}/api/reports/{rep_id}/review",
-            data=json.dumps({"status": "verified"}).encode("utf-8"),
-            headers={"Content-Type": "application/json", "X-Admin-Key": "test-admin-secret"},
-            method="PATCH",
-        )
-        with urllib.request.urlopen(rev_req, timeout=5) as resp:
-            assert resp.status == 200
+    rev_resp = client.patch(
+        f"/api/reports/{rep_id}/review",
+        json={"status": "verified"},
+        headers={"X-Admin-Key": "test-admin-secret"},
+    )
+    assert rev_resp.status_code == 200
 
-        sse_evt = sub.get(timeout=2)
-        assert sse_evt["type"] == "report_verified"
-        serialized = json.dumps(sse_evt)
-        assert "user_secret_123" not in serialized
-        assert "private@example.com" not in serialized
-    finally:
-        server.shutdown()
-        server.server_close()
+    sse_evt = sub.get(timeout=2)
+    assert sse_evt["type"] == "report_verified"
+    assert sse_evt["data"]["report_id"] == rep_id
+
+
+def test_sqlite_report_store_persists_across_restarts(tmp_path):
+    db_file = str(tmp_path / "reports.db")
+    store1 = SqliteReportStore(db_path=db_file, seed_file=None)
+    rep = CommunityReport(
+        report_id="rep_persist_1",
+        description="Broken streetlight outside campus gate",
+        category="poor_lighting",
+        latitude=18.52,
+        longitude=73.85,
+        severity=4,
+    )
+    store1.add_report(rep)
+    store1.update_review_status("rep_persist_1", ReviewStatus.VERIFIED)
+
+    # Re-open a fresh SqliteReportStore pointing at the same SQLite file
+    store2 = SqliteReportStore(db_path=db_file, seed_file=None)
+    loaded = store2.get_report("rep_persist_1")
+    assert loaded is not None
+    assert loaded.review_status == ReviewStatus.VERIFIED
+    assert loaded.description == "Broken streetlight outside campus gate"
 
 def test_new_seed_checkout_has_unknown_observation_date(tmp_path):
     from types import SimpleNamespace

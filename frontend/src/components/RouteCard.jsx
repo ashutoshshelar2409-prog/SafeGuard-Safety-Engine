@@ -7,6 +7,7 @@ import {
   ShieldCheck,
   Share2,
 } from "lucide-react";
+import { getSafetyColorMeta } from "../safetyColors";
 
 function formatVerifiedTime(isoString) {
   if (!isoString) return null;
@@ -64,6 +65,7 @@ export default function RouteCard({
 
   const isSafest = (route.tags || []).includes("safest");
   const isFastest = (route.tags || []).includes("fastest");
+  const safetyMeta = getSafetyColorMeta(route.safety_score, route.data_coverage);
 
   const peers = alternatives.filter(r => r !== route && r.data_coverage === "supported");
   const runnerUp = peers.sort((a, b) => b.safety_score - a.safety_score)[0];
@@ -85,6 +87,7 @@ export default function RouteCard({
   return (
     <article
       className={cardClass}
+      style={{ borderLeft: `4px solid ${safetyMeta.color}` }}
       onClick={() => onSelect(route.route_id)}
       aria-selected={isSelected}
     >
@@ -98,11 +101,24 @@ export default function RouteCard({
           </span>
         </div>
 
-        {isSafest ? (
-          <span className="route-badge safest">{!runnerUp ? "Walking route" : gap < 1 ? "Similar scores" : "Highest safety score"}</span>
-        ) : isFastest ? (
-          <span className="route-badge fastest">Fastest</span>
-        ) : null}
+        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+          <span
+            className="route-badge"
+            style={{
+              background: safetyMeta.bg,
+              color: safetyMeta.color,
+              border: `1px solid ${safetyMeta.color}44`,
+              fontWeight: 700,
+            }}
+          >
+            {Math.round(Number(route.safety_score || 0))}/100 · {safetyMeta.label}
+          </span>
+          {isSafest ? (
+            <span className="route-badge safest">{!runnerUp ? "Walking route" : gap < 1 ? "Similar scores" : "Highest safety score"}</span>
+          ) : isFastest ? (
+            <span className="route-badge fastest">Fastest</span>
+          ) : null}
+        </div>
       </div>
 
       {explanation && <p>{explanation}</p>}

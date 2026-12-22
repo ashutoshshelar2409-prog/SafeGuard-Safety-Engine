@@ -3,6 +3,7 @@ import L from "leaflet";
 import UserLocation from "./UserLocation";
 
 import { STREET_TILES, popup } from "../mapPresentation";
+import { getSafetyColorMeta } from "../safetyColors";
 
 export default function RouteMap({
   routes = [],
@@ -114,20 +115,8 @@ export default function RouteMap({
       latlngs.forEach((ll) => bounds.push(ll));
 
       const isSelected = route.route_id === selectedRouteId;
-      const obsText = (route.street_observation?.observation || "").toLowerCase();
-      const hasIssue = obsText.includes("broken") || obsText.includes("hazard") || obsText.includes("concern");
-      const isSafest = (route.tags || []).includes("safest");
-
-      let strokeColor = theme === "light" ? "#70757a" : "#7c8bb2";
-      if (isSelected) {
-        if (theme === "light") {
-          strokeColor = hasIssue && !isSafest ? "#d93025" : "#1a73e8";
-        } else {
-          strokeColor = hasIssue && !isSafest ? "#ff8b7b" : "#f7c266";
-        }
-      } else if (isSafest) {
-        strokeColor = theme === "light" ? "#188038" : "#5de0b3";
-      }
+      const safetyMeta = getSafetyColorMeta(route.safety_score, route.data_coverage, theme);
+      const strokeColor = safetyMeta.color;
 
       // Soft outer glow for the selected path
       if (isSelected) {

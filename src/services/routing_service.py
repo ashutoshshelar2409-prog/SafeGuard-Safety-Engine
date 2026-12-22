@@ -149,11 +149,12 @@ class RoutingService:
         # Step 3: Analyze each route through SafetyEngineAdapter
         evaluated_routes: List[EvaluatedRoute] = []
         for route in routes:
-            safety_output = (
-                self.adapter.analyze_route(route, night_mode=True)
-                if request.night_mode
-                else self.adapter.analyze_route(route)
-            )
+            kwargs: Dict[str, Any] = {}
+            if request.night_mode:
+                kwargs["night_mode"] = True
+            if request.weights is not None:
+                kwargs["custom_weights"] = request.weights
+            safety_output = self.adapter.analyze_route(route, **kwargs)
             evaluated = EvaluatedRoute(
                 route=route,
                 safety_score=safety_output.get("safety_score", 0.0),
@@ -161,7 +162,9 @@ class RoutingService:
                 weights=safety_output.get("weights", {}),
                 status=safety_output.get("status", "success"),
                 message=safety_output.get("message", ""),
-                data_coverage=safety_output.get("data_coverage", "sparse")
+                data_coverage=safety_output.get("data_coverage", "sparse"),
+                segments=safety_output.get("segments", []),
+                weakest_segment=safety_output.get("weakest_segment"),
             )
             evaluated_routes.append(evaluated)
 
@@ -214,6 +217,7 @@ class RoutingService:
         routes: List[Union[Route, Dict[str, Any]]],
         preferred_ranking: str = "balanced",
         night_mode: bool = False,
+        weights: Optional[Dict[str, float]] = None,
     ) -> Dict[str, Any]:
         """
         Takes already generated or custom routes, runs them through the SafetyEngine,
@@ -233,11 +237,12 @@ class RoutingService:
 
         evaluated_routes: List[EvaluatedRoute] = []
         for route in parsed_routes:
-            safety_output = (
-                self.adapter.analyze_route(route, night_mode=True)
-                if night_mode
-                else self.adapter.analyze_route(route)
-            )
+            kwargs: Dict[str, Any] = {}
+            if night_mode:
+                kwargs["night_mode"] = True
+            if weights is not None:
+                kwargs["custom_weights"] = weights
+            safety_output = self.adapter.analyze_route(route, **kwargs)
             evaluated = EvaluatedRoute(
                 route=route,
                 safety_score=safety_output.get("safety_score", 0.0),
@@ -245,7 +250,9 @@ class RoutingService:
                 weights=safety_output.get("weights", {}),
                 status=safety_output.get("status", "success"),
                 message=safety_output.get("message", ""),
-                data_coverage=safety_output.get("data_coverage", "sparse")
+                data_coverage=safety_output.get("data_coverage", "sparse"),
+                segments=safety_output.get("segments", []),
+                weakest_segment=safety_output.get("weakest_segment"),
             )
             evaluated_routes.append(evaluated)
 

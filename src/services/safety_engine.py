@@ -30,7 +30,8 @@ from src.models.community_report import CommunityReport, ReviewStatus
 from src.processing.route_processing import (
     filter_data_near_route,
     filter_reports_near_route,
-    route_length_km
+    route_length_km,
+    segment_route_coordinates,
 )
 from src.scoring.crime_score import calculate_crime_score
 from src.scoring.lighting_score import calculate_lighting_score
@@ -38,7 +39,7 @@ from src.scoring.emergency_score import calculate_emergency_score
 from src.scoring.infrastructure_score import calculate_infrastructure_score
 from src.scoring.community_score import calculate_community_score
 from src.scoring.final_score import calculate_final_safety_score
-from src.config.weights import FACTOR_WEIGHTS, get_weights
+from src.config.weights import FACTOR_WEIGHTS, get_weights, validate_weights
 
 
 def load_csv_file(path: str) -> Any:
@@ -169,6 +170,7 @@ class SafetyEngine:
         self,
         route_input: Union[Route, Dict[str, Any], str],
         night_mode: bool = False,
+        custom_weights: Optional[Dict[str, float]] = None,
     ) -> Dict[str, Any]:
         """
         Analyzes route safety and returns structured JSON output.
@@ -253,8 +255,41 @@ class SafetyEngine:
         }
 
         # Step 3: Compute final weighted safety score
-        active_weights = get_weights(night_mode=night_mode)
+        if custom_weights is not None:
+            validate_weights(custom_weights)
+            active_weights = {k: float(custom_weights.get(k, 0.0)) for k in FACTOR_WEIGHTS}
+            validate_weights(active_weights)
+        else:
+            active_weights = get_weights(night_mode=night_mode)
         final_score = calculate_final_safety_score(breakdown, active_weights)
+
+        # Step 3b: Per-segment safety breakdown (300m sub-segments)
+        segment_coords_list = segment_route_coordinates(route.coordinates, segment_length_km=0.3)
+        segments: List[Dict[str, Any]] = []
+        for idx, seg_coords in enumerate(segment_coords_list, start=1):
+            seg_len = max(route_length_km(seg_coords), 0.1)
+            seg_crime = filter_data_near_route(seg_coords, nearby_crime, radius_km=0.4)
+            seg_light = filter_data_near_route(seg_coords, nearby_lighting, radius_km=0.4)
+            seg_infra = filter_data_near_route(seg_coords, nearby_infra, radius_km=0.4)
+            seg_comm = filter_reports_near_route(seg_coords, nearby_community, radius_km=0.4)
+            seg_breakdown = {
+                "lighting": calculate_lighting_score(seg_light),
+                "crime": calculate_crime_score(seg_crime, route_km=max(seg_len, 0.5)),
+                "emergency_access": calculate_emergency_score(seg_coords, emergency_df),
+                "infrastructure": calculate_infrastructure_score(seg_infra),
+                "community": calculate_community_score(seg_comm, route_km=max(seg_len, 0.5)),
+            }
+            seg_score = calculate_final_safety_score(seg_breakdown, active_weights)
+            risk_level = "low" if seg_score >= 75 else ("moderate" if seg_score >= 50 else "high")
+            segments.append({
+                "segment_index": idx,
+                "coordinates": seg_coords,
+                "length_km": round(seg_len, 3),
+                "safety_score": seg_score,
+                "risk_level": risk_level,
+            })
+
+        weakest_segment = min(segments, key=lambda s: s["safety_score"]) if segments else None
 
         # Step 4: Return structured output format
         return {
@@ -265,6 +300,16 @@ class SafetyEngine:
             "night_mode": night_mode,
             "data_availability": data_availability,
             "data_quality": data_quality,
+            "segments": segments,
+            "weakest_segment": (
+                {
+                    "segment_index": weakest_segment["segment_index"],
+                    "safety_score": weakest_segment["safety_score"],
+                    "risk_level": weakest_segment["risk_level"],
+                }
+                if weakest_segment
+                else None
+            ),
             "status": "success",
             "message": message
         }

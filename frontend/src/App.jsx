@@ -12,6 +12,7 @@ import {
   Plus,
   Search,
   Shield,
+  SlidersHorizontal,
   Sun,
   X,
 } from "lucide-react";
@@ -30,6 +31,7 @@ import AuthButton from "./components/AuthButton";
 import ReportModal from "./components/ReportModal";
 import RouteCard from "./components/RouteCard";
 import RouteMap from "./components/RouteMap";
+import { getSafetyColorMeta } from "./safetyColors";
 
 // ── Place autocomplete ────────────────────────────────────────────────────────
 const placeCache = new Map();
@@ -144,10 +146,18 @@ function PlaceAutocomplete({
   );
 }
 
+const isCurrentlyNight = () => {
+  const hour = new Date().getHours();
+  return hour >= 18 || hour < 6;
+};
+
 // ── Main App ──────────────────────────────────────────────────────────────────
 export default function App({ clerkEnabled = false }) {
   const [pathname, setPathname] = useState(() => window.location.pathname || "/");
-  const [theme, setTheme] = useState("light");
+  const initialNight = isCurrentlyNight();
+  const [theme, setTheme] = useState(() => (initialNight ? "dark" : "light"));
+  const userOverrodeNightRef = useRef(false);
+  const userOverrodeThemeRef = useRef(false);
   const [presets, setPresets] = useState([]);
   const [activePresetId, setActivePresetId] = useState(null);
 
@@ -164,7 +174,14 @@ export default function App({ clerkEnabled = false }) {
   });
 
   const [rankingMode, setRankingMode] = useState("safest");
-  const [nightMode, setNightMode] = useState(true);
+  const [nightMode, setNightMode] = useState(() => initialNight);
+  const [weightsOpen, setWeightsOpen] = useState(false);
+  const [customWeights, setCustomWeights] = useState(null);
+  const [weightDraft, setWeightDraft] = useState(() =>
+    initialNight
+      ? { lighting: 35, crime: 20, emergency_access: 20, infrastructure: 10, community: 15 }
+      : { lighting: 25, crime: 25, emergency_access: 15, infrastructure: 15, community: 20 }
+  );
 
   const [routes, setRoutes] = useState([]);
   const [routeConfidence, setRouteConfidence] = useState(null);
@@ -182,6 +199,44 @@ export default function App({ clerkEnabled = false }) {
   const [highlightedRouteIds, setHighlightedRouteIds] = useState([]);
   const [toast, setToast] = useState("");
 
+  // Option C mobile draggable bottom-sheet state (start collapsed so map shines)
+  const [sheetSnap, setSheetSnap] = useState("collapsed"); // "collapsed" | "half" | "expanded"
+  const [sheetDragY, setSheetDragY] = useState(0);
+  const dragStartRef = useRef(null);
+
+  const handleSheetPointerDown = (e) => {
+    dragStartRef.current = { y: e.clientY, moved: false };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+
+  const handleSheetPointerMove = (e) => {
+    if (!dragStartRef.current) return;
+    const delta = e.clientY - dragStartRef.current.y;
+    if (Math.abs(delta) > 6) dragStartRef.current.moved = true;
+    setSheetDragY(delta);
+  };
+
+  const handleSheetPointerUp = () => {
+    if (!dragStartRef.current) return;
+    const { moved } = dragStartRef.current;
+    const delta = sheetDragY;
+    dragStartRef.current = null;
+    setSheetDragY(0);
+
+    if (!moved) {
+      // Tap cycles snap state
+      setSheetSnap((prev) =>
+        prev === "collapsed" ? "half" : prev === "half" ? "expanded" : "collapsed"
+      );
+      return;
+    }
+    if (delta < -50) {
+      setSheetSnap((prev) => (prev === "collapsed" ? "half" : "expanded"));
+    } else if (delta > 50) {
+      setSheetSnap((prev) => (prev === "expanded" ? "half" : "collapsed"));
+    }
+  };
+
   const routeCacheRef = useRef(new Map());
   const isAdminRoute = pathname === "/admin" || pathname.startsWith("/admin/");
 
@@ -192,6 +247,21 @@ export default function App({ clerkEnabled = false }) {
   }, []);
 
   useEffect(() => { document.documentElement.setAttribute("data-theme", theme); }, [theme]);
+
+  // Auto-detect day/night every 5 minutes unless the user manually toggled it
+  useEffect(() => {
+    const syncDayNight = () => {
+      const nightNow = isCurrentlyNight();
+      if (!userOverrodeNightRef.current) {
+        setNightMode(nightNow);
+      }
+      if (!userOverrodeThemeRef.current) {
+        setTheme(nightNow ? "dark" : "light");
+      }
+    };
+    const timer = setInterval(syncDayNight, 5 * 60 * 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   const showToast = useCallback((msg) => {
     setToast(msg);
@@ -220,15 +290,34 @@ export default function App({ clerkEnabled = false }) {
     });
   }, []);
 
+  const normalizeWeightDraft = (draft) => {
+    const total = Object.values(draft).reduce((acc, v) => acc + Number(v || 0), 0);
+    if (total <= 0) return null;
+    const out = {};
+    const keys = Object.keys(draft);
+    let running = 0;
+    keys.forEach((k, idx) => {
+      if (idx === keys.length - 1) {
+        out[k] = Number((1 - running).toFixed(4));
+      } else {
+        const val = Number((Number(draft[k]) / total).toFixed(4));
+        out[k] = val;
+        running += val;
+      }
+    });
+    return out;
+  };
+
   const routeRequestId = useRef(0);
   const runRouteSearch = useCallback(
-    async ({ orig, dest, pref = rankingMode, night = nightMode, exactRoutes = null, bypassCache = false }) => {
+    async ({ orig, dest, pref = rankingMode, night = nightMode, weights = customWeights, exactRoutes = null, bypassCache = false }) => {
       if (!orig || !dest) return null;
       const oLat = Number(orig.latitude), oLon = Number(orig.longitude);
       const dLat = Number(dest.latitude), dLon = Number(dest.longitude);
       if (!Number.isFinite(oLat) || !Number.isFinite(oLon) || !Number.isFinite(dLat) || !Number.isFinite(dLon)) return null;
 
-      const cacheKey = `${oLat.toFixed(5)},${oLon.toFixed(5)}->${dLat.toFixed(5)},${dLon.toFixed(5)}|${pref}|${night}|${reports.length}`;
+      const wKey = weights ? JSON.stringify(weights) : "default";
+      const cacheKey = `${oLat.toFixed(5)},${oLon.toFixed(5)}->${dLat.toFixed(5)},${dLon.toFixed(5)}|${pref}|${night}|${wKey}|${reports.length}`;
       if (!exactRoutes && !bypassCache && routeCacheRef.current.has(cacheKey)) {
         const cached = routeCacheRef.current.get(cacheKey);
         setRoutes(cached);
@@ -242,8 +331,8 @@ export default function App({ clerkEnabled = false }) {
       setRouteError("");
       try {
         const data = exactRoutes
-          ? await compareExactRoutes({ routes: exactRoutes, preferredRanking: pref, nightMode: night })
-          : await calculateRoutes({ origin: orig, destination: dest, preferredRanking: pref, nightMode: night });
+          ? await compareExactRoutes({ routes: exactRoutes, preferredRanking: pref, nightMode: night, weights })
+          : await calculateRoutes({ origin: orig, destination: dest, preferredRanking: pref, nightMode: night, weights });
         if (routeRequestId.current !== id) return null;
         const nextRoutes = data.routes || [];
         setRouteConfidence(data.confidence || null);
@@ -253,7 +342,10 @@ export default function App({ clerkEnabled = false }) {
           recordRecentRoute(orig, dest);
         }
         setRoutes(nextRoutes);
-        if (nextRoutes.length > 0) setSelectedRouteId((p) => nextRoutes.some((r) => r.route_id === p) ? p : nextRoutes[0].route_id);
+        if (nextRoutes.length > 0) {
+          setSelectedRouteId((p) => nextRoutes.some((r) => r.route_id === p) ? p : nextRoutes[0].route_id);
+          setSheetSnap((prev) => (prev === "collapsed" ? "half" : prev));
+        }
         return nextRoutes;
       } catch {
         if (routeRequestId.current === id) {
@@ -265,7 +357,7 @@ export default function App({ clerkEnabled = false }) {
         if (routeRequestId.current === id) setLoadingRoutes(false);
       }
     },
-    [rankingMode, nightMode, reports.length, recordRecentRoute]
+    [rankingMode, nightMode, customWeights, reports.length, recordRecentRoute]
   );
 
   // Fast parallel boot
@@ -391,6 +483,7 @@ export default function App({ clerkEnabled = false }) {
   };
 
   const handleNightToggle = () => {
+    userOverrodeNightRef.current = true;
     const next = !nightMode;
     setNightMode(next);
     if (origin && destination) runRouteSearch({ orig: origin, dest: destination, pref: rankingMode, night: next });
@@ -560,7 +653,7 @@ export default function App({ clerkEnabled = false }) {
 
         <button
           type="button"
-          className="pill-btn primary"
+          className="pill-btn primary desktop-only-pill"
           onClick={() => {
             if (!pickedLocation && (liveGps || origin)) {
               const src = liveGps || origin;
@@ -593,8 +686,70 @@ export default function App({ clerkEnabled = false }) {
         </div>
       )}
 
-      {/* ── Companion Panel (top-left search + directions) ── */}
-      <main className="companion-panel">
+      {/* ── Companion Panel (Desktop: Option A/B Rail Card · Mobile: Option C Draggable Bottom Sheet) ── */}
+      <main
+        className={`companion-panel sheet-snap-${sheetSnap}`}
+        style={
+          sheetDragY
+            ? { transform: `translateY(${Math.max(-180, Math.min(240, sheetDragY))}px)`, transition: "none" }
+            : undefined
+        }
+      >
+        <div
+          className="sheet-handle-bar"
+          role="button"
+          tabIndex={0}
+          aria-label="Drag or tap to resize route panel"
+          aria-expanded={sheetSnap === "expanded"}
+          onPointerDown={handleSheetPointerDown}
+          onPointerMove={handleSheetPointerMove}
+          onPointerUp={handleSheetPointerUp}
+          onPointerCancel={handleSheetPointerUp}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              setSheetSnap((prev) => (prev === "collapsed" ? "half" : prev === "half" ? "expanded" : "collapsed"));
+            }
+          }}
+        >
+          <span className="sheet-grabber" aria-hidden="true" />
+        </div>
+
+        {/* Option C Mobile Quick Route Pills (visible <= 760px when routes exist) */}
+        {routes.length > 0 && (
+          <div className="mobile-route-pills" role="tablist" aria-label="Quick route selector">
+            {routes.map((r, idx) => {
+              const meta = getSafetyColorMeta(r.safety_score, r.data_coverage, theme);
+              const tag = (r.tags || []).includes("safest")
+                ? "Safest"
+                : (r.tags || []).includes("fastest")
+                  ? "Fastest"
+                  : (r.tags || []).includes("balanced")
+                    ? "Balanced"
+                    : `Alt ${idx + 1}`;
+              const mins = r.street_observation?.duration_text || `${Math.round(r.duration_minutes)}m`;
+              return (
+                <button
+                  key={r.route_id}
+                  type="button"
+                  role="tab"
+                  aria-selected={r.route_id === selectedRouteId}
+                  className={`mobile-route-pill ${r.route_id === selectedRouteId ? "active" : ""}`}
+                  style={{ borderColor: r.route_id === selectedRouteId ? meta.color : undefined }}
+                  onClick={() => {
+                    setSelectedRouteId(r.route_id);
+                    if (sheetSnap === "collapsed") setSheetSnap("half");
+                  }}
+                >
+                  <span className="pill-score-dot" style={{ backgroundColor: meta.color }} />
+                  <span className="pill-tag">{tag}</span>
+                  <span className="pill-score" style={{ color: meta.color }}>{Math.round(r.safety_score)}</span>
+                  <span className="pill-time">{mins}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
         {!directionsOpen ? (
           <div className="gmaps-search-pill">
             <div className="gmaps-search-input-wrap">
@@ -611,7 +766,10 @@ export default function App({ clerkEnabled = false }) {
               className="gmaps-directions-btn"
               title="Directions"
               aria-label="Open directions from your location"
-              onClick={() => setDirectionsOpen(true)}
+              onClick={() => {
+                setDirectionsOpen(true);
+                setSheetSnap((prev) => (prev === "collapsed" ? "half" : prev));
+              }}
             >
               <Navigation size={16} />
             </button>
@@ -633,7 +791,10 @@ export default function App({ clerkEnabled = false }) {
                 className="icon-btn"
                 style={{ width: 30, height: 30 }}
                 aria-label="Close directions panel"
-                onClick={() => setDirectionsOpen(false)}
+                onClick={() => {
+                  setDirectionsOpen(false);
+                  if (routes.length === 0) setSheetSnap("collapsed");
+                }}
               >
                 <X size={15} />
               </button>
@@ -695,6 +856,15 @@ export default function App({ clerkEnabled = false }) {
               </div>
               <button
                 type="button"
+                className={`pill-btn ${weightsOpen || customWeights ? "active" : ""}`}
+                onClick={() => setWeightsOpen((v) => !v)}
+                title="Adjust safety factor weights"
+              >
+                <SlidersHorizontal size={13} aria-hidden="true" />
+                Weights
+              </button>
+              <button
+                type="button"
                 className="pill-btn primary"
                 disabled={!origin || !destination || loadingRoutes}
                 onClick={() => runRouteSearch({ orig: origin, dest: destination })}
@@ -702,6 +872,74 @@ export default function App({ clerkEnabled = false }) {
                 {loadingRoutes ? "Routing..." : "Go"}
               </button>
             </div>
+
+            {weightsOpen && (
+              <div
+                style={{
+                  marginTop: 10,
+                  padding: "10px 12px",
+                  borderRadius: 12,
+                  background: "var(--surface)",
+                  border: "1px solid var(--border)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 6,
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "0.76rem", fontWeight: 700 }}>
+                  <span>Safety Factor Weights</span>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button
+                      type="button"
+                      className="input-clear-btn"
+                      style={{ fontSize: "0.72rem", padding: "2px 6px", width: "auto" }}
+                      onClick={() => {
+                        setCustomWeights(null);
+                        setWeightDraft({ lighting: 35, crime: 20, emergency_access: 20, infrastructure: 10, community: 15 });
+                        if (origin && destination) runRouteSearch({ orig: origin, dest: destination, weights: null });
+                      }}
+                    >
+                      Reset
+                    </button>
+                    <button
+                      type="button"
+                      className="pill-btn primary"
+                      style={{ fontSize: "0.72rem", padding: "3px 10px" }}
+                      onClick={() => {
+                        const normalized = normalizeWeightDraft(weightDraft);
+                        setCustomWeights(normalized);
+                        if (origin && destination) runRouteSearch({ orig: origin, dest: destination, weights: normalized });
+                      }}
+                    >
+                      Apply
+                    </button>
+                  </div>
+                </div>
+                {[
+                  ["lighting", "Streetlights"],
+                  ["crime", "Area history"],
+                  ["emergency_access", "Help nearby"],
+                  ["infrastructure", "Walkways"],
+                  ["community", "Verified reports"],
+                ].map(([key, label]) => {
+                  const total = Object.values(weightDraft).reduce((a, b) => a + Number(b || 0), 0) || 1;
+                  const pct = Math.round((Number(weightDraft[key]) / total) * 100);
+                  return (
+                    <label key={key} style={{ display: "grid", gridTemplateColumns: "110px 1fr 38px", alignItems: "center", gap: 8, fontSize: "0.74rem" }}>
+                      <span>{label}</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={weightDraft[key]}
+                        onChange={(e) => setWeightDraft((prev) => ({ ...prev, [key]: Number(e.target.value) }))}
+                      />
+                      <span style={{ textAlign: "right", color: "var(--muted)" }}>{pct}%</span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
 
           </section>
         )}
@@ -809,7 +1047,10 @@ export default function App({ clerkEnabled = false }) {
       <button
         type="button"
         className={`gmaps-layers-card ${theme === "dark" ? "night" : "day"}`}
-        onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+        onClick={() => {
+          userOverrodeThemeRef.current = true;
+          setTheme((t) => (t === "dark" ? "light" : "dark"));
+        }}
         aria-label={theme === "dark" ? "Switch to daylight map" : "Switch to twilight night map"}
         title="Switch map layer (Daylight / Twilight)"
       >

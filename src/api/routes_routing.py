@@ -6,6 +6,7 @@ import logging
 from fastapi import APIRouter, Query, Request
 
 from src.api.auth import ApiError
+from src.config.weights import FACTOR_WEIGHTS, validate_weights
 from src.processing.dataset_updater import compute_freshness_summary
 from src.providers.routing_provider import (
     NoRouteFoundError,
@@ -77,6 +78,7 @@ async def calculate_routes(request: Request):
     preferred_ranking = body.get("preferred_ranking", "balanced")
     if not isinstance(preferred_ranking, str) or preferred_ranking not in {"fastest", "safest", "balanced"}:
         raise ApiError(400, "preferred_ranking must be fastest, safest, or balanced.")
+    _validate_optional_weights(body.get("weights"))
 
     try:
         return routing_svc.calculate_routes(body, preferred_ranking=preferred_ranking)
@@ -115,16 +117,19 @@ async def compare_routes(request: Request):
     preferred_ranking = body.get("preferred_ranking", "balanced")
     if not isinstance(preferred_ranking, str) or preferred_ranking not in {"fastest", "safest", "balanced"}:
         raise ApiError(400, "preferred_ranking must be fastest, safest, or balanced.")
+    _validate_optional_weights(body.get("weights"))
     if "night_mode" in body and not isinstance(body["night_mode"], bool):
         raise ApiError(400, "night_mode must be a boolean.")
 
     night_mode = bool(body.get("night_mode", False))
+    custom_weights = _validate_optional_weights(body.get("weights"))
     try:
-        return (
-            routing_svc.compare_custom_routes(routes_data, preferred_ranking=preferred_ranking, night_mode=True)
-            if night_mode
-            else routing_svc.compare_custom_routes(routes_data, preferred_ranking=preferred_ranking)
-        )
+        kwargs = {"preferred_ranking": preferred_ranking}
+        if night_mode:
+            kwargs["night_mode"] = True
+        if custom_weights is not None:
+            kwargs["weights"] = custom_weights
+        return routing_svc.compare_custom_routes(routes_data, **kwargs)
     except (ValueError, TypeError) as exc:
         raise ApiError(400, str(exc))
     except NoRouteFoundError:
@@ -138,6 +143,23 @@ async def compare_routes(request: Request):
     except SafetyEngineIntegrationError:
         logger.exception("Safety Engine integration error")
         raise ApiError(500, "Safety Engine integration error. Check server logs.")
+
+
+def _validate_optional_weights(raw_weights) -> dict | None:
+    """Validate optional custom safety factor weights from API payload."""
+    if raw_weights is None:
+        return None
+    if not isinstance(raw_weights, dict):
+        raise ApiError(400, "weights must be a JSON object.")
+    unknown = set(raw_weights.keys()) - set(FACTOR_WEIGHTS.keys())
+    if unknown:
+        raise ApiError(400, f"Unknown safety weight factor(s): {sorted(unknown)}")
+    try:
+        normalized = {k: float(raw_weights.get(k, 0.0)) for k in FACTOR_WEIGHTS}
+        validate_weights(normalized)
+        return normalized
+    except (TypeError, ValueError) as exc:
+        raise ApiError(400, f"Invalid safety weights: {exc}")
 
 
 async def _read_json_object(request: Request, max_bytes: int) -> dict:

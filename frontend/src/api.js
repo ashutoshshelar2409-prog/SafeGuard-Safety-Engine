@@ -28,18 +28,21 @@ export async function searchPlaces(query) {
   return parseJsonResponse(res);
 }
 
-export async function calculateRoutes({ origin, destination, preferredRanking = "safest", nightMode = true }) {
+export async function calculateRoutes({ origin, destination, preferredRanking = "safest", nightMode = true, weights = null }) {
+  const payload = {
+    origin: { latitude: origin.latitude, longitude: origin.longitude },
+    destination: { latitude: destination.latitude, longitude: destination.longitude },
+    profile: "walking",
+    alternatives: true,
+    preferred_ranking: preferredRanking,
+    night_mode: nightMode,
+  };
+  if (weights) payload.weights = weights;
+
   const res = await fetch(`${API_BASE}/routes/calculate`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      origin: { latitude: origin.latitude, longitude: origin.longitude },
-      destination: { latitude: destination.latitude, longitude: destination.longitude },
-      profile: "walking",
-      alternatives: true,
-      preferred_ranking: preferredRanking,
-      night_mode: nightMode,
-    }),
+    body: JSON.stringify(payload),
   });
   const data = await parseJsonResponse(res);
   if (data.query?.profile !== "walking" || data.query.is_demo !== false) {
@@ -48,11 +51,13 @@ export async function calculateRoutes({ origin, destination, preferredRanking = 
   return data;
 }
 
-export async function compareExactRoutes({ routes, preferredRanking = "safest", nightMode = true }) {
+export async function compareExactRoutes({ routes, preferredRanking = "safest", nightMode = true, weights = null }) {
+  const payload = { routes, preferred_ranking: preferredRanking, night_mode: nightMode };
+  if (weights) payload.weights = weights;
   const res = await fetch(`${API_BASE}/routes/compare`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ routes, preferred_ranking: preferredRanking, night_mode: nightMode }),
+    body: JSON.stringify(payload),
   });
   return parseJsonResponse(res);
 }

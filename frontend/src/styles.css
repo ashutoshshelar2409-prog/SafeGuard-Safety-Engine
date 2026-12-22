@@ -1070,54 +1070,7 @@ dialog::backdrop {
   animation: spin-slow 0.8s linear infinite;
 }
 
-/* Mobile Responsive Bottom Sheet */
-@media (max-width: 760px) {
-  .brand-sub {
-    display: none;
-  }
-
-  .companion-panel {
-    top: auto;
-    left: 10px;
-    right: 10px;
-    bottom: 10px;
-    width: auto;
-    max-height: 62dvh;
-  }
-
-  .admin-stats-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .admin-split {
-    grid-template-columns: 1fr;
-  }
-}
-
-@media (max-width: 760px) {
-  .app-shell {
-    display: grid;
-    grid-template-rows: auto minmax(150px, 40dvh) minmax(0, 1fr);
-    overflow-y: auto;
-  }
-  .app-shell .top-bar { position: relative; inset: auto; grid-row: 1; flex-wrap: wrap; }
-  .map-canvas { position: relative; inset: auto; grid-row: 2; }
-  .companion-panel {
-    position: relative;
-    inset: auto;
-    grid-row: 3;
-    min-height: 0;
-    max-height: none;
-    overflow-y: auto;
-    padding: 8px 8px max(12px, env(safe-area-inset-bottom));
-    pointer-events: auto;
-  }
-  .companion-panel > * { flex: none; min-width: 0; }
-  .results-list { overflow: visible; }
-  .planner-controls, .admin-filter-row, .admin-header { flex-wrap: wrap; }
-  .pill-btn, .icon-btn { min-height: 44px; }
-  .admin-split > * { min-width: 0; }
-}
+/* Mobile overrides are consolidated in a single block at the end of this file. */
 
 .location-control { display: grid; justify-items: start; max-width: 160px; }
 .location-control [role="status"]:not(:empty) { background: var(--surface); color: var(--text); padding: 4px; }
@@ -1448,8 +1401,89 @@ dialog::backdrop {
   box-shadow: 0 2px 6px rgba(60, 64, 67, 0.22);
 }
 
-/* Mobile Adjustments for Google Maps Shell */
+/* ── Segment Safety Timeline Bar (Option A/B/C) ── */
+.segment-timeline {
+  display: flex;
+  gap: 2px;
+  height: 6px;
+  width: 100%;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--border);
+  margin: 6px 0;
+}
+
+.segment-timeline-cell {
+  height: 100%;
+  min-width: 6px;
+  border-radius: 999px;
+  transition: opacity 0.15s ease;
+}
+
+.segment-timeline-cell:hover {
+  opacity: 0.75;
+}
+
+/* ── Desktop Defaults: hide mobile-only bottom sheet controls ── */
+.sheet-handle-bar,
+.mobile-route-pills {
+  display: none;
+}
+
+/* ── Option B Twilight Guardian Frosted-Glass Polish (desktop dark mode) ── */
+:root[data-theme="dark"] .glass-card,
+:root[data-theme="dark"] .gmaps-search-pill {
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+}
+
+/* ── Unified Mobile Layout (Option C Smooth Draggable Bottom Sheet, <= 760px) ── */
 @media (max-width: 760px) {
+  .brand-sub,
+  .rail-logo,
+  .rail-spacer,
+  .gmaps-layers-card,
+  .desktop-only-pill {
+    display: none !important;
+  }
+
+  .app-shell {
+    display: block;
+    position: relative;
+    overflow: hidden;
+    height: 100dvh;
+    width: 100vw;
+  }
+
+  .map-canvas {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100dvh;
+  }
+
+  .gmaps-top-actions {
+    position: fixed;
+    top: max(12px, env(safe-area-inset-top));
+    left: 12px;
+    right: 12px;
+    justify-content: space-between;
+    z-index: 560;
+    pointer-events: none;
+  }
+
+  .gmaps-top-actions > * {
+    pointer-events: auto;
+  }
+
+  /* Float GPS + zoom controls cleanly above the collapsed sheet */
+  .map-canvas .leaflet-bottom.leaflet-right {
+    bottom: 162px !important;
+    right: 12px !important;
+    z-index: 440;
+  }
+
   .gmaps-rail {
     position: fixed;
     top: auto;
@@ -1460,27 +1494,172 @@ dialog::backdrop {
     height: 58px;
     flex-direction: row;
     justify-content: space-around;
+    align-items: center;
     border-right: 0;
     border-top: 1px solid var(--border);
-    padding: 4px 8px;
-    z-index: 540;
+    padding: 4px 8px env(safe-area-inset-bottom);
+    background: var(--surface-elevated);
+    z-index: 550;
   }
 
-  .rail-logo,
-  .rail-spacer {
-    display: none;
-  }
-
-  .gmaps-top-actions {
-    top: 10px;
-    right: 10px;
-  }
-
-  .gmaps-layers-card {
-    display: none;
-  }
-
+  /* Smooth draggable bottom sheet anchored flush above the 58px nav rail */
   .companion-panel {
-    padding-bottom: 68px !important;
+    position: fixed;
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 58px;
+    width: 100%;
+    max-width: 100%;
+    margin: 0;
+    background: var(--surface-elevated);
+    border-top-left-radius: 24px;
+    border-top-right-radius: 24px;
+    border: 1px solid var(--border);
+    border-bottom: none;
+    box-shadow: 0 -8px 28px rgba(15, 23, 42, 0.14);
+    padding: 0 14px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    overflow-x: hidden;
+    z-index: 530;
+    pointer-events: auto;
+    transition:
+      height 0.3s cubic-bezier(0.32, 0.72, 0, 1),
+      transform 0.28s cubic-bezier(0.32, 0.72, 0, 1),
+      box-shadow 0.25s ease;
+    will-change: transform, height;
+  }
+
+  .companion-panel.sheet-snap-collapsed {
+    height: auto;
+    max-height: 170px;
+    overflow-y: hidden;
+  }
+
+  .companion-panel.sheet-snap-half {
+    height: 46dvh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .companion-panel.sheet-snap-expanded {
+    height: 80dvh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .companion-panel > * {
+    flex: none;
+    min-width: 0;
+  }
+
+  .gmaps-search-pill {
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+    border: 1px solid var(--border);
+  }
+
+  .results-list {
+    overflow: visible;
+    padding-bottom: 8px;
+  }
+
+  .planner-controls,
+  .admin-filter-row,
+  .admin-header {
+    flex-wrap: wrap;
+  }
+
+  .pill-btn,
+  .icon-btn {
+    min-height: 40px;
+  }
+
+  .admin-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .admin-split {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-split > * {
+    min-width: 0;
+  }
+
+  .sheet-handle-bar {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 10px 0 6px;
+    flex-shrink: 0;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+  }
+
+  .sheet-handle-bar:active {
+    cursor: grabbing;
+  }
+
+  .sheet-grabber {
+    width: 38px;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--muted);
+    opacity: 0.4;
+  }
+
+  .mobile-route-pills {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    padding: 2px 0 6px;
+    flex-shrink: 0;
+    scrollbar-width: none;
+  }
+
+  .mobile-route-pills::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mobile-route-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1.5px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 0.78rem;
+    font-weight: 600;
+    flex-shrink: 0;
+    cursor: pointer;
+    transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+  }
+
+  .mobile-route-pill.active {
+    background: var(--surface-elevated);
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.12);
+  }
+
+  .pill-score-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .pill-score {
+    font-weight: 700;
+  }
+
+  .pill-time {
+    color: var(--muted);
+    font-weight: 500;
+    font-size: 0.73rem;
   }
 }

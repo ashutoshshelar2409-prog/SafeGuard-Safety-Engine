@@ -165,3 +165,56 @@ def filter_reports_near_route(
     Filters community report JSON objects that fall within `radius_km` of the route.
     """
     return filter_data_near_route(route_coords, reports, radius_km=radius_km)
+
+
+def segment_route_coordinates(
+    route_coords: List[Dict[str, float]],
+    segment_length_km: float = 0.3,
+    max_segments: int = 20,
+) -> List[List[Dict[str, float]]]:
+    """
+    Divide a route polyline into consecutive sub-segments of roughly `segment_length_km`
+    for granular per-segment safety scoring and bottleneck detection.
+    """
+    if not route_coords:
+        return []
+    if len(route_coords) == 1:
+        return [[dict(route_coords[0]), dict(route_coords[0])]]
+
+    total_km = route_length_km(route_coords)
+    if total_km <= 0.0:
+        return [[dict(p) for p in route_coords]]
+
+    effective_len = max(segment_length_km, total_km / max(1, max_segments))
+    segments: List[List[Dict[str, float]]] = []
+    current: List[Dict[str, float]] = [{"latitude": float(route_coords[0]["latitude"]), "longitude": float(route_coords[0]["longitude"])}]
+    accumulated = 0.0
+
+    for idx in range(len(route_coords) - 1):
+        p1 = current[-1]
+        p2 = {"latitude": float(route_coords[idx + 1]["latitude"]), "longitude": float(route_coords[idx + 1]["longitude"])}
+        leg_km = haversine_distance(p1["latitude"], p1["longitude"], p2["latitude"], p2["longitude"])
+
+        while leg_km > 1e-6 and (accumulated + leg_km) >= effective_len:
+            needed = effective_len - accumulated
+            ratio = needed / leg_km
+            interp = {
+                "latitude": round(p1["latitude"] + (p2["latitude"] - p1["latitude"]) * ratio, 6),
+                "longitude": round(p1["longitude"] + (p2["longitude"] - p1["longitude"]) * ratio, 6),
+            }
+            current.append(interp)
+            segments.append(current)
+            current = [dict(interp)]
+            p1 = interp
+            leg_km = haversine_distance(p1["latitude"], p1["longitude"], p2["latitude"], p2["longitude"])
+            accumulated = 0.0
+
+        current.append(p2)
+        accumulated += leg_km
+
+    if len(current) >= 2:
+        segments.append(current)
+    elif segments and current:
+        segments[-1].append(current[0])
+
+    return segments or [[dict(p) for p in route_coords]]

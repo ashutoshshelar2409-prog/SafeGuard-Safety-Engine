@@ -75,6 +75,7 @@ class RouteRequest:
     profile: str = "driving"  # e.g., 'driving', 'walking', 'foot'
     max_alternatives: int = 5
     night_mode: bool = False
+    weights: Optional[Dict[str, float]] = None
 
     def __post_init__(self):
         self.origin = Coordinate.from_any(self.origin)
@@ -96,6 +97,7 @@ class RouteRequest:
             profile=str(data.get("profile", "driving")),
             max_alternatives=int(data.get("max_alternatives", 5)),
             night_mode=bool(data.get("night_mode", False)),
+            weights=data.get("weights"),
         )
 
 
@@ -121,6 +123,8 @@ class EvaluatedRoute:
     balanced_score: Optional[float] = None
     tags: List[str] = field(default_factory=list)
     street_observation: Optional[Dict[str, Any]] = None
+    segments: List[Dict[str, Any]] = field(default_factory=list)
+    weakest_segment: Optional[Dict[str, Any]] = None
 
     def __post_init__(self):
         self.duration_minutes = float(self.route.duration_minutes)
@@ -149,4 +153,8 @@ class EvaluatedRoute:
         }
         if self.street_observation is not None:
             result["street_observation"] = self.street_observation
+        if self.segments:
+            result["segments"] = self.segments
+        if self.weakest_segment is not None:
+            result["weakest_segment"] = self.weakest_segment
         return result

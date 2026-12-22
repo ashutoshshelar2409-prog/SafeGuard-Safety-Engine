@@ -136,6 +136,23 @@ export default function RouteMap({
         lineCap: "round",
       }).addTo(routeLayer);
 
+      // Render colour-coded 300m segments over the selected route when available
+      if (isSelected && Array.isArray(route.segments) && route.segments.length > 1) {
+        route.segments.forEach((seg) => {
+          const segPts = (seg.coordinates || []).map((pt) => [pt.latitude, pt.longitude]);
+          if (segPts.length < 2) return;
+          const segColor = getSafetyColorMeta(seg.safety_score, route.data_coverage, theme).color;
+          L.polyline(segPts, {
+            color: segColor,
+            weight: 6,
+            opacity: 0.95,
+            lineCap: "round",
+          })
+            .bindTooltip(`Segment ${seg.segment_index}: ${Math.round(seg.safety_score)}/100`)
+            .addTo(routeLayer);
+        });
+      }
+
       line.on("click", () => {
         if (onSelectRoute) onSelectRoute(route.route_id);
       });

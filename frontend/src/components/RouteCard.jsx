@@ -8,6 +8,7 @@ import {
   Share2,
 } from "lucide-react";
 import { getSafetyColorMeta } from "../safetyColors";
+import SegmentBar from "./SegmentBar";
 
 function formatVerifiedTime(isoString) {
   if (!isoString) return null;
@@ -122,6 +123,7 @@ export default function RouteCard({
       </div>
 
       {explanation && <p>{explanation}</p>}
+      <SegmentBar segments={route.segments} dataCoverage={route.data_coverage} />
       <p className={`route-observation ${tone}`}>
         {tone === "warn" ? (
           <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 2 }} aria-hidden="true" />
@@ -144,6 +146,11 @@ export default function RouteCard({
           <span className="meta-chip">{helpSpot.label}</span>
         )}
         <span className="meta-chip">{route.distance_km.toFixed(1)} km</span>
+        {Array.isArray(route.segments) && route.segments.length > 0 && route.weakest_segment && (
+          <span className="meta-chip" title="Sub-segments analyzed (~300m each)">
+            {route.segments.length} segments · weakest {Math.round(route.weakest_segment.safety_score)}/100
+          </span>
+        )}
         {confidence?.label && (
           <span
             className="meta-chip"

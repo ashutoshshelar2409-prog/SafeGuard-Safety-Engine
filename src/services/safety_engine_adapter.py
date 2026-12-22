@@ -84,7 +84,12 @@ class SafetyEngineAdapter:
                     f"Route '{route.route_id}' has invalid coordinate at index {idx}: {pt}"
                 )
 
-    def analyze_route(self, route: Route, night_mode: bool = False) -> Dict[str, Any]:
+    def analyze_route(
+        self,
+        route: Route,
+        night_mode: bool = False,
+        custom_weights: Optional[Dict[str, float]] = None,
+    ) -> Dict[str, Any]:
         """
         Calls Member 1's real `analyze_route(...)` method and validates the output.
 
@@ -107,11 +112,12 @@ class SafetyEngineAdapter:
         self.validate_route_for_engine(route)
 
         try:
-            raw_result = (
-                self.engine.analyze_route(route, night_mode=True)
-                if night_mode
-                else self.engine.analyze_route(route)
-            )
+            kwargs: Dict[str, Any] = {}
+            if night_mode:
+                kwargs["night_mode"] = True
+            if custom_weights is not None:
+                kwargs["custom_weights"] = custom_weights
+            raw_result = self.engine.analyze_route(route, **kwargs)
         except Exception as exc:
             raise SafetyEngineIntegrationError(
                 f"Member 1's analyze_route() failed for route '{route.route_id}': {exc}"

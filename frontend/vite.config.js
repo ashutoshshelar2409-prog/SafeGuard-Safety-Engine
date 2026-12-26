@@ -15,5 +15,15 @@ export default defineConfig({
   build: {
     outDir: process.env.VERCEL ? "dist" : "../web",
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          "vendor-react": ["react", "react-dom"],
+          "vendor-leaflet": ["leaflet"],
+          "vendor-clerk": ["@clerk/react"],
+          "vendor-icons": ["lucide-react"],
+        },
+      },
+    },
   },
 });

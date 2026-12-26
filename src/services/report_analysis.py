@@ -306,3 +306,54 @@ class ReportAggregator:
         }
 
         return summary
+
+
+def find_duplicate_clusters(
+    reports: List[Dict[str, Any]],
+    distance_km: float = 0.25,
+) -> List[Dict[str, Any]]:
+    """
+    Group nearby same-category reports into duplicate-cluster alerts for moderators.
+    Returns clusters containing 2 or more reports within `distance_km`.
+    """
+    active = [
+        r for r in reports
+        if r.get("review_status") in ("pending", "verified", "duplicate")
+    ]
+    n = len(active)
+    visited = [False] * n
+    clusters: List[Dict[str, Any]] = []
+
+    for i in range(n):
+        if visited[i]:
+            continue
+        base = active[i]
+        group = [base]
+        visited[i] = True
+        for j in range(i + 1, n):
+            if visited[j]:
+                continue
+            cand = active[j]
+            if cand.get("category") != base.get("category"):
+                continue
+            dist_km = haversine_distance_meters(
+                float(base["latitude"]),
+                float(base["longitude"]),
+                float(cand["latitude"]),
+                float(cand["longitude"]),
+            ) / 1000.0
+            if dist_km <= distance_km:
+                group.append(cand)
+                visited[j] = True
+        if len(group) >= 2:
+            avg_lat = sum(float(g["latitude"]) for g in group) / len(group)
+            avg_lon = sum(float(g["longitude"]) for g in group) / len(group)
+            clusters.append({
+                "cluster_id": f"clu_{group[0]['report_id']}",
+                "category": base.get("category", "other"),
+                "category_label": base.get("category_label", base.get("category", "Issue")),
+                "count": len(group),
+                "report_ids": [g["report_id"] for g in group],
+                "center": {"latitude": round(avg_lat, 5), "longitude": round(avg_lon, 5)},
+            })
+    return clusters

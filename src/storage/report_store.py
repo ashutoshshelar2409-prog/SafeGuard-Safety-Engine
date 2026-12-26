@@ -188,6 +188,20 @@ class ReportStore:
             self._commit_unlocked({**self._reports, report_id: report})
             return report
 
+    def record_vote(self, report_id: str, vote: str) -> Optional[CommunityReport]:
+        """Increment `still_issue_votes` or `fixed_votes` on an existing report."""
+        with self._lock:
+            report = self._reports.get(report_id)
+            if not report:
+                return None
+            report = copy(report)
+            if vote == "fixed":
+                report.fixed_votes += 1
+            else:
+                report.still_issue_votes += 1
+            self._commit_unlocked({**self._reports, report_id: report})
+            return report
+
     def get_summary(
         self,
         lat: Optional[float] = None,

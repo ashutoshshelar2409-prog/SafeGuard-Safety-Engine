@@ -181,6 +181,23 @@ class SqliteReportStore:
             self._conn.commit()
             return report
 
+    def record_vote(self, report_id: str, vote: str) -> Optional[CommunityReport]:
+        """Increment `still_issue_votes` or `fixed_votes` on an existing report."""
+        with self._lock:
+            report = self.get_report(report_id)
+            if not report:
+                return None
+            if vote == "fixed":
+                report.fixed_votes += 1
+            else:
+                report.still_issue_votes += 1
+            self._conn.execute(
+                "UPDATE community_reports SET payload_json = ? WHERE report_id = ?",
+                (json.dumps(report.to_dict()), report_id),
+            )
+            self._conn.commit()
+            return report
+
     def get_summary(
         self,
         lat: Optional[float] = None,

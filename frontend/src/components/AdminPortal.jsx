@@ -190,6 +190,7 @@ export default function AdminPortal({
   const [devModeOpen, setDevModeOpen] = useState(false);
 
   const [reports, setReports] = useState([]);
+  const [duplicateClusters, setDuplicateClusters] = useState([]);
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState(null);
@@ -212,6 +213,7 @@ export default function AdminPortal({
       ]);
       const list = repRes.reports || [];
       setReports(list);
+      setDuplicateClusters(repRes.duplicate_clusters || []);
       setSummary(sumRes.summary || null);
       setSelectedReportId((prev) =>
         list.some((r) => r.report_id === prev) ? prev : list[0]?.report_id || null
@@ -453,6 +455,26 @@ export default function AdminPortal({
       ) : (
         <main className="admin-workspace">
           {/* Summary Strip */}
+          {duplicateClusters.length > 0 && (
+            <div
+              className="glass-card"
+              role="alert"
+              style={{
+                padding: "10px 14px",
+                marginBottom: 12,
+                borderLeft: "4px solid var(--amber)",
+                fontSize: "0.84rem",
+              }}
+            >
+              <strong style={{ color: "var(--amber)" }}>
+                {duplicateClusters.length} duplicate cluster{duplicateClusters.length > 1 ? "s" : ""} detected
+              </strong>{" "}
+              —{" "}
+              {duplicateClusters
+                .map((c) => `${c.count} nearby "${c.category_label}" reports (${c.report_ids.join(", ")})`)
+                .join(" · ")}
+            </div>
+          )}
           <section className="admin-stats-grid" aria-label="Report summary statistics">
             <div className="glass-card stat-tile">
               <span className="stat-label">Needs Review</span>

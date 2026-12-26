@@ -98,9 +98,16 @@ class CommunityReport:
     classification_result: Optional[ClassificationResult] = None
     possible_duplicate_of: Optional[str] = None
     image_url: Optional[str] = None
+    still_issue_votes: int = 0
+    fixed_votes: int = 0
     metadata: Dict[str, Any] = field(default_factory=dict)
 
     verified_at: Optional[str] = None
+
+    @property
+    def is_resolved(self) -> bool:
+        """True once enough walkers confirm an issue has been fixed."""
+        return self.fixed_votes >= 3 and self.fixed_votes > self.still_issue_votes * 1.5
 
     def apply_review(self, status: ReviewStatus):
         self.previous_review_status = self.review_status
@@ -130,6 +137,8 @@ class CommunityReport:
             "classification_result": self.classification_result.to_dict() if self.classification_result else None,
             "possible_duplicate_of": self.possible_duplicate_of,
             "image_url": self.image_url,
+            "still_issue_votes": int(self.still_issue_votes),
+            "fixed_votes": int(self.fixed_votes),
             "metadata": self.metadata,
         }
 
@@ -163,6 +172,9 @@ class CommunityReport:
             } if self.classification_result else None,
             "possible_duplicate_of": self.possible_duplicate_of,
             "has_photo": bool(self.image_url),
+            "still_issue_votes": int(self.still_issue_votes),
+            "fixed_votes": int(self.fixed_votes),
+            "is_resolved": self.is_resolved,
             "source": "community_crowdsourced",
             "disclaimer": "Community reports are crowdsourced user observations and do not represent confirmed crime statistics."
         }
@@ -179,6 +191,9 @@ class CommunityReport:
             "severity": self.severity, "verified_at": self.verified_at,
             "timestamp": self.incident_time or self.submission_timestamp,
             "description": self.description,
+            "still_issue_votes": int(self.still_issue_votes),
+            "fixed_votes": int(self.fixed_votes),
+            "is_resolved": self.is_resolved,
         }
 
     @classmethod
@@ -210,5 +225,7 @@ class CommunityReport:
             classification_result=classification_result,
             possible_duplicate_of=data.get("possible_duplicate_of"),
             image_url=data.get("image_url"),
+            still_issue_votes=int(data.get("still_issue_votes", 0) or 0),
+            fixed_votes=int(data.get("fixed_votes", 0) or 0),
             metadata=dict(data.get("metadata", {}))
         )

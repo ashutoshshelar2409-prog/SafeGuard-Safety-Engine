@@ -247,7 +247,11 @@ class SafetyEngine:
 
         # Step 2: Calculate individual 0–100 factor scores (per-km for crime & community)
         breakdown = {
-            "lighting": calculate_lighting_score(nearby_lighting),
+            "lighting": calculate_lighting_score(
+                nearby_lighting,
+                route_km=route_km,
+                darkness_reports=nearby_community,
+            ),
             "crime": calculate_crime_score(nearby_crime, route_km=route_km),
             "emergency_access": calculate_emergency_score(route.coordinates, emergency_df),
             "infrastructure": calculate_infrastructure_score(nearby_infra),
@@ -273,7 +277,11 @@ class SafetyEngine:
             seg_infra = filter_data_near_route(seg_coords, nearby_infra, radius_km=0.4)
             seg_comm = filter_reports_near_route(seg_coords, nearby_community, radius_km=0.4)
             seg_breakdown = {
-                "lighting": calculate_lighting_score(seg_light),
+                "lighting": calculate_lighting_score(
+                    seg_light,
+                    route_km=seg_len,
+                    darkness_reports=seg_comm,
+                ),
                 "crime": calculate_crime_score(seg_crime, route_km=max(seg_len, 0.5)),
                 "emergency_access": calculate_emergency_score(seg_coords, emergency_df),
                 "infrastructure": calculate_infrastructure_score(seg_infra),

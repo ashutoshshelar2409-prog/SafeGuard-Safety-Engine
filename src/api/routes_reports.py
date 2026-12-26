@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse
 from src.api.auth import ApiError, is_admin_authorized
 from src.api.routes_routing import _read_json_object
 from src.processing.report_validation import ReportValidationError
+from src.services.report_analysis import find_duplicate_clusters
 
 router = APIRouter()
 
@@ -49,7 +50,13 @@ def list_admin_reports(request: Request):
         radius_km=radius_km,
         time_window=params.get("time_window"),
     )
-    return {"status": "success", "count": len(reports), "reports": reports}
+    clusters = find_duplicate_clusters(reports)
+    return {
+        "status": "success",
+        "count": len(reports),
+        "reports": reports,
+        "duplicate_clusters": clusters,
+    }
 
 
 @router.get("/admin/reports/summary")
@@ -146,6 +153,32 @@ async def review_report(report_id: str, request: Request):
         "report": updated,
         "verification_event": event.to_dict(),
     }
+
+
+@router.post("/reports/{report_id}/vote")
+async def vote_report(report_id: str, request: Request):
+    body = await _read_json_object(request, max_bytes=4096)
+    report_svc = request.app.state.report_service
+    try:
+        updated = report_svc.vote_on_report(report_id, str(body.get("vote", "")))
+    except ReportValidationError as exc:
+        raise ApiError(400, str(exc), errors=exc.errors)
+    if not updated:
+        raise ApiError(404, f"Verified report '{report_id}' not found.")
+
+    routing_svc = getattr(request.app.state, "routing_service", None)
+    if routing_svc is not None:
+        routing_svc.invalidate_cache()
+    event_bus = getattr(request.app.state, "event_bus", None)
+    if event_bus is not None:
+        status_note = "marked resolved by walkers" if updated.get("is_resolved") else "community vote updated"
+        event_bus.publish("report_verified", {
+            "report_id": report_id,
+            "summary": f"{updated.get('category_label', 'Report')} {status_note}",
+            "is_resolved": bool(updated.get("is_resolved")),
+        })
+
+    return {"status": "success", "report": updated}
 
 
 @router.get("/uploads/{filename}")

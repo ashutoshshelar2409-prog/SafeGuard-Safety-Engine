@@ -4,6 +4,7 @@ import UserLocation from "./UserLocation";
 
 import { STREET_TILES, popup } from "../mapPresentation";
 import { getSafetyColorMeta } from "../safetyColors";
+import { voteOnReport } from "../api";
 
 export default function RouteMap({
   routes = [],
@@ -201,20 +202,60 @@ export default function RouteMap({
         .addTo(markerLayer);
     }
 
-    // Verified community report markers (privacy-safe: only category + description)
+    // Verified community report markers (privacy-safe + Still an issue / Fixed votes)
     reports.forEach((rep) => {
       if (rep.review_status !== "verified") return;
+      const isResolved = Boolean(rep.is_resolved);
       const isLighting = rep.category === "poor_lighting" || rep.category === "streetlight_failure";
+      const fillColor = isResolved ? "#188038" : isLighting ? "#f7c266" : "#ff8b7b";
+
+      const node = popup(
+        `${rep.category_label || "Verified check"}${isResolved ? " (Fixed)" : ""}`,
+        rep.description
+      );
+      const actions = document.createElement("div");
+      actions.style.cssText = "display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;";
+
+      const stillBtn = document.createElement("button");
+      stillBtn.type = "button";
+      stillBtn.className = "pill-btn";
+      stillBtn.style.cssText = "padding:3px 8px;font-size:11px;min-height:26px;";
+      stillBtn.textContent = `Still an issue (${rep.still_issue_votes || 0})`;
+
+      const fixedBtn = document.createElement("button");
+      fixedBtn.type = "button";
+      fixedBtn.className = "pill-btn";
+      fixedBtn.style.cssText = "padding:3px 8px;font-size:11px;min-height:26px;";
+      fixedBtn.textContent = `Fixed (${rep.fixed_votes || 0})`;
+
+      const handleVote = async (voteType, btn) => {
+        stillBtn.disabled = true;
+        fixedBtn.disabled = true;
+        try {
+          const res = await voteOnReport(rep.report_id, voteType);
+          const updated = res.report || {};
+          stillBtn.textContent = `Still an issue (${updated.still_issue_votes ?? 0})`;
+          fixedBtn.textContent = `Fixed (${updated.fixed_votes ?? 0})`;
+        } catch {
+          btn.textContent = "Retry vote";
+          stillBtn.disabled = false;
+          fixedBtn.disabled = false;
+        }
+      };
+
+      stillBtn.addEventListener("click", () => handleVote("still_issue", stillBtn));
+      fixedBtn.addEventListener("click", () => handleVote("fixed", fixedBtn));
+      actions.append(stillBtn, fixedBtn);
+      node.appendChild(actions);
+
       L.circleMarker([rep.latitude, rep.longitude], {
         radius: 6,
         color: "#0b1020",
         weight: 1.5,
-        fillColor: isLighting ? "#f7c266" : "#ff8b7b",
-        fillOpacity: 0.9,
+        fillColor,
+        fillOpacity: isResolved ? 0.65 : 0.9,
       })
-        .bindPopup(
-          popup(rep.category_label || "Verified check", rep.description)
-        )
+        .bindPopup(node)
         .addTo(markerLayer);
     });
 

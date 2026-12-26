@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowUpDown,
   Bookmark,
@@ -26,12 +26,13 @@ import {
   submitReport,
 } from "./api";
 import logo from "./assets/logo.png";
-import AdminPortal from "./components/AdminPortal";
 import AuthButton from "./components/AuthButton";
 import ReportModal from "./components/ReportModal";
 import RouteCard from "./components/RouteCard";
 import RouteMap from "./components/RouteMap";
 import { getSafetyColorMeta } from "./safetyColors";
+
+const AdminPortal = lazy(() => import("./components/AdminPortal"));
 
 // ── Place autocomplete ────────────────────────────────────────────────────────
 const placeCache = new Map();
@@ -551,12 +552,14 @@ export default function App({ clerkEnabled = false }) {
 
   if (isAdminRoute) {
     return (
-      <AdminPortal
-        theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
-        onNavigateHome={() => navigateTo("/")}
-        onVerificationEvent={(evt) => { pendingVerificationRef.current = evt; }}
-      />
+      <Suspense fallback={<div style={{ padding: 24, textAlign: "center" }}>Loading Moderator Portal...</div>}>
+        <AdminPortal
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+          onNavigateHome={() => navigateTo("/")}
+          onVerificationEvent={(evt) => { pendingVerificationRef.current = evt; }}
+        />
+      </Suspense>
     );
   }
 

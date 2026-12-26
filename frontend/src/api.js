@@ -123,3 +123,12 @@ export async function reviewReport({ reportId, status, category, severity, admin
 export function getEventsUrl() {
   return `${API_BASE}/events`;
 }
+
+export async function voteOnReport(reportId, vote) {
+  const res = await fetch(`${API_BASE}/reports/${encodeURIComponent(reportId)}/vote`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ vote }),
+  });
+  return parseJsonResponse(res);
+}

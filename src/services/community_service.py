@@ -246,6 +246,17 @@ class CommunityReportService:
 
         return updated.to_public_dict(), event
 
+    def vote_on_report(self, report_id: str, vote: str) -> Optional[Dict[str, Any]]:
+        """Record a community 'still_issue' or 'fixed' vote on a verified report."""
+        normalized = (vote or "").strip().lower()
+        if normalized not in ("still_issue", "fixed"):
+            raise ReportValidationError(["Vote must be 'still_issue' or 'fixed'."])
+        existing = self.store.get_report(report_id)
+        if not existing or existing.review_status != ReviewStatus.VERIFIED:
+            return None
+        updated = self.store.record_vote(report_id, normalized)
+        return updated.to_public_dict() if updated else None
+
     def export_verified_reports_for_safety_engine(self) -> List[Dict[str, Any]]:
         """
         Export helper designed for Member 1 integration.

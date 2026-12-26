@@ -18,7 +18,6 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks: {
-          "vendor-react": ["react", "react-dom"],
           "vendor-leaflet": ["leaflet"],
           "vendor-clerk": ["@clerk/react"],
           "vendor-icons": ["lucide-react"],

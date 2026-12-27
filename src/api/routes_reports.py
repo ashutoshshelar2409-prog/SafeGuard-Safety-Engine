@@ -74,6 +74,26 @@ def public_reports_summary(request: Request):
     return {"status": "success", "summary": report_svc.get_public_summary(lat=lat, lon=lon, radius_km=radius_km)}
 
 
+@router.post("/reports/classify")
+async def classify_report_text(request: Request):
+    """Run hybrid lexical + TF-IDF/LogisticRegression triage on report text."""
+    body = await _read_json_object(request, max_bytes=16 * 1024)
+    text = str(body.get("description") or body.get("text") or "").strip()
+    if not text:
+        raise ApiError(400, "Missing required 'description' field.")
+    report_svc = request.app.state.report_service
+    clf = report_svc.classifier
+    res = clf.classify(text)
+    payload = {"status": "success", "classification": res.to_dict()}
+    if hasattr(clf, "classify_ml"):
+        ml_out = clf.classify_ml(text)
+        if ml_out is not None:
+            payload["ml_probabilities"] = ml_out[2]
+        if getattr(clf, "metrics", None):
+            payload["model_metrics"] = clf.metrics
+    return payload
+
+
 @router.get("/reports")
 def list_public_reports(request: Request):
     report_svc = request.app.state.report_service

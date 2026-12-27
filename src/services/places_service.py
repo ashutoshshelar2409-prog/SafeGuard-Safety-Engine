@@ -256,7 +256,7 @@ def search_places(query: str, limit: int = 6, allow_remote: bool = True) -> List
         if q in haystack:
             local_matches.append({**place, "source": "safeguard_landmark"})
 
-    if len(local_matches) >= limit or not allow_remote:
+    if len(local_matches) >= limit or not allow_remote or len(q) < 2:
         return local_matches[:limit]
 
     cache_key = (q, limit)
@@ -264,38 +264,70 @@ def search_places(query: str, limit: int = 6, allow_remote: bool = True) -> List
     if cached and (time.monotonic() - cached[0]) < _NOMINATIM_TTL_SECONDS:
         return (local_matches + cached[1])[:limit]
 
-    # Best-effort Nominatim search when local matches are sparse
+    # Fast autocomplete via Photon (Komoot's free OSM search engine), with Nominatim fallback
     remote_matches: List[Dict[str, Any]] = []
+    needed = max(1, limit - len(local_matches))
+    encoded = urllib.parse.quote(query.strip())
+
     try:
-        encoded = urllib.parse.quote(query.strip())
-        url = f"https://nominatim.openstreetmap.org/search?q={encoded}&format=json&limit={max(1, limit - len(local_matches))}"
+        photon_url = f"https://photon.komoot.io/api/?q={encoded}&limit={needed}&lang=en"
         req = urllib.request.Request(
-            url,
-            headers={
-                "User-Agent": "SafeGuard-Safety-Engine/1.0",
-                "Accept": "application/json",
-            },
+            photon_url,
+            headers={"User-Agent": "SafeGuard-Safety-Engine/2.0", "Accept": "application/json"},
         )
-        with urllib.request.urlopen(req, timeout=1.8) as resp:
-            raw = json.loads(resp.read().decode("utf-8"))
-        for item in raw:
-            display_name = str(item.get("display_name", ""))
-            parts = [p.strip() for p in display_name.split(",") if p.strip()]
-            short_name = parts[0] if parts else display_name
-            area = parts[1] if len(parts) > 1 else ""
+        with urllib.request.urlopen(req, timeout=1.2) as resp:
+            raw_photon = json.loads(resp.read().decode("utf-8"))
+        for feat in raw_photon.get("features", []):
+            props = feat.get("properties") or {}
+            coords = (feat.get("geometry") or {}).get("coordinates") or []
+            if len(coords) < 2:
+                continue
+            name = str(props.get("name") or props.get("street") or props.get("city") or "").strip()
+            if not name:
+                continue
+            area = str(props.get("city") or props.get("district") or props.get("state") or "").strip()
+            sub_parts = [p for p in (props.get("street"), props.get("city"), props.get("state")) if p and p != name]
             remote_matches.append({
-                "id": f"osm_{item.get('place_id', short_name)}",
-                "name": short_name,
+                "id": f"osm_{props.get('osm_id', name)}",
+                "name": name,
                 "area": area,
-                "subtitle": ", ".join(parts[1:3]) if len(parts) > 1 else "OpenStreetMap location",
-                "latitude": float(item["lat"]),
-                "longitude": float(item["lon"]),
-                "source": "osm_nominatim",
+                "subtitle": ", ".join(sub_parts[:2]) or "OpenStreetMap location",
+                "latitude": float(coords[1]),
+                "longitude": float(coords[0]),
+                "source": "osm_photon",
             })
+    except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError) as exc:
+        logger.debug("Photon lookup skipped: %s", exc)
+
+    if not remote_matches:
+        try:
+            url = f"https://nominatim.openstreetmap.org/search?q={encoded}&format=json&limit={needed}"
+            req = urllib.request.Request(
+                url,
+                headers={"User-Agent": "SafeGuard-Safety-Engine/2.0", "Accept": "application/json"},
+            )
+            with urllib.request.urlopen(req, timeout=1.5) as resp:
+                raw = json.loads(resp.read().decode("utf-8"))
+            for item in raw:
+                display_name = str(item.get("display_name", ""))
+                parts = [p.strip() for p in display_name.split(",") if p.strip()]
+                short_name = parts[0] if parts else display_name
+                area = parts[1] if len(parts) > 1 else ""
+                remote_matches.append({
+                    "id": f"osm_{item.get('place_id', short_name)}",
+                    "name": short_name,
+                    "area": area,
+                    "subtitle": ", ".join(parts[1:3]) if len(parts) > 1 else "OpenStreetMap location",
+                    "latitude": float(item["lat"]),
+                    "longitude": float(item["lon"]),
+                    "source": "osm_nominatim",
+                })
+        except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError) as exc:
+            logger.debug("Nominatim lookup skipped or unavailable: %s", exc)
+
+    if remote_matches:
         if len(_NOMINATIM_CACHE) > 256:
             _NOMINATIM_CACHE.clear()
         _NOMINATIM_CACHE[cache_key] = (time.monotonic(), remote_matches)
-    except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError) as exc:
-        logger.debug("Nominatim lookup skipped or unavailable: %s", exc)
 
     return (local_matches + remote_matches)[:limit]

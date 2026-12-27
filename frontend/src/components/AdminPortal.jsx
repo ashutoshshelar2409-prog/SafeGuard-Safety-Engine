@@ -20,6 +20,7 @@ import {
   checkAdminAccess,
   fetchModeratorReports,
   fetchReportSummary,
+  resolveApiUrl,
   reviewReport,
 } from "../api";
 
@@ -44,7 +45,7 @@ function EvidencePhoto({ url, adminKey }) {
     async function load() {
       try {
         if (!/^\/api\/uploads\/rep_[a-zA-Z0-9]+\.(jpg|png|webp)$/.test(url)) throw new Error();
-        const response = await fetch(url, {
+        const response = await fetch(resolveApiUrl(url), {
           headers: { "X-Admin-Key": adminKey }, cache: "no-store",
           redirect: "error", signal: controller.signal,
         });

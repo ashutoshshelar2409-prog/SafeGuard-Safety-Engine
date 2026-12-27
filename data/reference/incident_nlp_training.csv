@@ -1,0 +1,145 @@
+text,category
+"Streetlight is completely dead outside the bus stop",poor_lighting
+"Very dark lane behind the hostel with zero lamps working",poor_lighting
+"Three lamp posts in a row are off near the park gate",poor_lighting
+"Pitch black corner under the flyover after sunset",poor_lighting
+"Bulb flickering constantly making the footpath shadowy",poor_lighting
+"No illumination along the shortcut to the metro station",poor_lighting
+"Pole light shattered and the entire block is unlit tonight",poor_lighting
+"Dim amber light barely reaches the zebra crossing",poor_lighting
+"Blackout on the service road since evening",poor_lighting
+"Walkway beside the college wall has no working lights",poor_lighting
+"Dark stretch near the railway footbridge feels unsafe",poor_lighting
+"Overhead lamps are covered by dense tree branches leaving it dark",poor_lighting
+"Broken street lamp outside the pharmacy entrance",poor_lighting
+"Unlit parking lot behind the shopping complex",poor_lighting
+"Half the streetlights on MG Road are switched off",poor_lighting
+"Only one dim light works along this whole 300m lane",poor_lighting
+"Total darkness after the bakery closes at 9 pm",poor_lighting
+"Pedestrian path next to the lake has no solar lamps",poor_lighting
+"Giant pothole right in the middle of the crossing",road_hazard
+"Loose gravel and construction rubble blocking the bike lane",road_hazard
+"Oil spill near the turn making scooters skid badly",road_hazard
+"Fallen tree branch blocking half the street after storm",road_hazard
+"Deep crater filled with muddy rainwater on the main road",road_hazard
+"Road surface collapsed near the bus bay creating a trench",road_hazard
+"Broken concrete slabs scattered across the lane",road_hazard
+"Slippery algae coating the ramp near the market",road_hazard
+"Sharp blind bend with no mirror or warning board",road_hazard
+"Uneven asphalt patch causing cyclists to lose balance",road_hazard
+"Abandoned metal barrier sticking out into traffic",road_hazard
+"Shattered glass spread across the pedestrian lane",road_hazard
+"Excavation pit left unmarked right beside the road",road_hazard
+"Huge bump without yellow reflector paint near the junction",road_hazard
+"Truck spilled sand on the curve making braking hard",road_hazard
+"Muddy sinkhole forming along the left curb",road_hazard
+"Steep pothole hiding under rainwater at the turn",road_hazard
+"Debris from demolition left directly on the road edge",road_hazard
+"A man kept following me for three blocks after I left the station",harassment
+"Group whistling and shouting rude comments at women walking by",harassment
+"Someone grabbed my arm near the auto stand",harassment
+"Stranger verbally abused me when I ignored him",harassment
+"Two guys on a scooter blocked my way and stared aggressively",harassment
+"Repeated catcalling outside the tea stall after dark",harassment
+"Indecent exposure reported near the public garden gate",harassment
+"Stalked by a slow-moving car all the way to the hostel lane",harassment
+"Drunk man threatening pedestrians near the corner shop",harassment
+"Unwanted physical contact while waiting at the crowded stop",harassment
+"Leering and making inappropriate remarks to female students",harassment
+"Chased briefly while jogging along the canal road",harassment
+"Driver refused to let me exit and yelled threats",harassment
+"Harassed by a group hanging outside the shuttered mall",harassment
+"Man took photos without consent near the bus bay",harassment
+"Aggressive honking and yelling slurs at solo walkers",harassment
+"Someone kept knocking on the cab window and gesturing rudely",harassment
+"Followed home from the library lane past midnight",harassment
+"Person peeking into parked cars with a flashlight at 2 am",suspicious_activity
+"Two men quietly trying door handles along the quiet lane",suspicious_activity
+"Unknown group hiding in the bushes near the ATM kiosk",suspicious_activity
+"Van parked with lights off circling the street repeatedly",suspicious_activity
+"Someone lurking behind the transformer box watching passersby",suspicious_activity
+"Possible drug exchange happening under the footbridge",suspicious_activity
+"Masked stranger tampering with a bicycle lock outside the cafe",suspicious_activity
+"Group loitering near the closed bank entrance acting nervous",suspicious_activity
+"Car idling for an hour with tinted windows facing the gate",suspicious_activity
+"Person rummaging inside a scooter trunk looking around frantically",suspicious_activity
+"Unfamiliar individuals climbing over the back boundary wall",suspicious_activity
+"Shady transaction behind the dumpster alley late at night",suspicious_activity
+"Man staring at house windows and taking notes on the street",suspicious_activity
+"Prowling around parked motorcycles in the unlit pocket",suspicious_activity
+"Two people concealing metal rods inside jackets near the park",suspicious_activity
+"Suspicious loiterers ducking away whenever police patrol passes",suspicious_activity
+"Stranger attempting to open locked apartment mailbox",suspicious_activity
+"Person watching who withdraws cash outside the unmanned ATM",suspicious_activity
+"Open manhole missing its heavy iron cover on the footpath",infrastructure_problem
+"Broken sidewalk tiles sticking up like a trip hazard",infrastructure_problem
+"Exposed live electric wire dangling low across the walkway",infrastructure_problem
+"Traffic signal stuck on dark mode at the four-way crossing",infrastructure_problem
+"Severe waterlogging knee-deep blocking the subway underpass",infrastructure_problem
+"Burst water pipe flooding the entire pedestrian lane",infrastructure_problem
+"Rusted railing on the footbridge completely snapped off",infrastructure_problem
+"Missing storm drain grate right beside the bus stop curb",infrastructure_problem
+"Fallen overhead power cable lying across the sidewalk",infrastructure_problem
+"Cracked steps on the public staircase with no handrail",infrastructure_problem
+"Foul sewage overflowing onto the main walking path",infrastructure_problem
+"Bent steel guardrail jutting into the pedestrian crossing",infrastructure_problem
+"Subway exit gate jammed shut forcing walkers onto the highway",infrastructure_problem
+"Damaged pedestrian bridge decking wobbling underfoot",infrastructure_problem
+"Signal pole leaning dangerously after a collision",infrastructure_problem
+"Blocked storm drain turning the walkway into a pond",infrastructure_problem
+"Exposed junction box door hanging open in the rain",infrastructure_problem
+"Collapsed boundary wall spilling onto the narrow footpath",infrastructure_problem
+"Bought vegetables from the market on my way home",other
+"Nice cool breeze near the park this evening",other
+"Crowded festival procession scheduled for tomorrow morning",other
+"Looking for the nearest ATM or medical store",other
+"Heavy traffic jam near the toll plaza around 6 pm",other
+"New bakery opened across the street last weekend",other
+"Checking walking directions between campus and station",other
+"Bus arrived ten minutes late today",other
+"Dog was sleeping peacefully under the shop awning",other
+"Weather feels cloudy and might drizzle later",other
+"Quiet Sunday morning with hardly any cars out",other
+"Shops usually stay open until 10 pm here",other
+"Is this shortcut faster than taking the main avenue",other
+"Met a friend near the coffee shop corner",other
+"Metro train frequency improved this month",other
+"Park benches were freshly painted blue yesterday",other
+"Students gathering for the annual cultural rehearsal",other
+"Delivery van parked briefly outside the supermarket",other
+"Street lamp bulb fused leaving the whole lane dark",poor_lighting
+"Road lights have not turned on since 7 pm",poor_lighting
+"Walkway is pitch dark and unilluminated near the gate",poor_lighting
+"Broken streetlight pole makes the corner completely black",poor_lighting
+"No working lights along the evening walking path",poor_lighting
+"Very dim flickering streetlight beside the subway exit",poor_lighting
+"Deep pothole filled with water on the left lane",road_hazard
+"Major road damage with loose stones near the junction",road_hazard
+"Pothole in the middle of the street causing bikes to skid",road_hazard
+"Tree fell across the lane blocking evening traffic",road_hazard
+"Fresh oil spill makes the road dangerously slippery",road_hazard
+"Large open trench dug right in the middle of the road",road_hazard
+"Stranger kept trailing me near the auto stand after dark",harassment
+"Group of men shouting offensive remarks at women passing",harassment
+"Guy kept following me from the bus stop to my hostel",harassment
+"Verbal harassment and threats near the market gate",harassment
+"Unwanted touching and catcalling inside the crowded lane",harassment
+"Man aggressively blocked my path and stared at me",harassment
+"Suspicious men peeking into parked cars late at night",suspicious_activity
+"Person lurking behind the parked van watching pedestrians",suspicious_activity
+"Two strangers trying locked door handles in the alley",suspicious_activity
+"Group acting suspicious and hiding near the ATM booth",suspicious_activity
+"Unknown person tampering with parked scooters after midnight",suspicious_activity
+"Car slowly circling the quiet street with headlights off",suspicious_activity
+"Missing manhole cover leaves a dangerous open drain",infrastructure_problem
+"Broken footpath tiles and exposed electric cable on walkway",infrastructure_problem
+"Traffic signal completely dead at the busy intersection",infrastructure_problem
+"Waterlogging flooded the entire pedestrian subway",infrastructure_problem
+"Damaged guardrail and snapped railing on the footbridge",infrastructure_problem
+"Open sewage drain overflowing across the sidewalk",infrastructure_problem
+"Just checking the shortest walking route to the station",other
+"Traffic was smooth on the main road this afternoon",other
+"Picked up groceries and walked back with a friend",other
+"Nice sunny morning with families walking in the park",other
+"New cafe opened near the corner library building",other
+"Bus stop bench was repainted yesterday morning",other

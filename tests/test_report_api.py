@@ -31,18 +31,44 @@ class TestReportAPI(unittest.TestCase):
             os.environ["SAFEGUARD_ALLOW_INSECURE_ADMIN"] = self._orig_allow_insecure
 
     def test_evidence_reads_require_moderator_credentials_at_every_status(self):
+        import base64
+        minimal_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+        png_data_uri = "data:image/png;base64," + base64.b64encode(minimal_png).decode("ascii")
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
                 "SAFEGUARD_UPLOADS_DIR": folder, "SAFEGUARD_ADMIN_KEY": "test-key", "SAFEGUARD_ALLOW_INSECURE_ADMIN": "0"}):
             report, _ = self.service.submit_report({
                 "description": "Broken lamp near the gate", "latitude": 12, "longitude": 77,
-                "image_data": "data:image/png;base64,aGVsbG8="})
+                "image_data": png_data_uri})
             for status in ("pending", "verified", "rejected"):
                 self.service.update_review_status(report.report_id, status)
                 public = self.client.get(report.image_url)
                 self.assertEqual(public.status_code, 401)
                 admin = self.client.get(report.image_url, headers={"X-Admin-Key": "test-key"})
                 self.assertEqual(admin.status_code, 200)
-                self.assertEqual(admin.content, b"hello")
+                self.assertEqual(admin.content, minimal_png)
+
+    def test_submit_report_rejects_disguised_non_image_bytes_400(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"SAFEGUARD_UPLOADS_DIR": folder}):
+            resp = self.client.post("/api/reports", json={
+                "description": "Broken lamp near the hostel gate",
+                "latitude": 12.9716,
+                "longitude": 77.5946,
+                "image_data": "data:image/png;base64,aGVsbG8=",
+            })
+            self.assertEqual(resp.status_code, 400)
+            res = resp.json()
+            self.assertEqual(res["status"], "error")
+            self.assertTrue(any("format" in err.lower() for err in res["errors"]))
+
+    def test_classify_report_endpoint_validation_and_success(self):
+        bad = self.client.post("/api/reports/classify", json={})
+        self.assertEqual(bad.status_code, 400)
+
+        ok = self.client.post("/api/reports/classify", json={"description": "Pitch dark alley with broken streetlights"})
+        self.assertEqual(ok.status_code, 200)
+        body = ok.json()
+        self.assertEqual(body["status"], "success")
+        self.assertEqual(body["classification"]["suggested_category"], IncidentCategory.POOR_LIGHTING.value)
 
     def test_submit_report_success_201(self):
         payload = {

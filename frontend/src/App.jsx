@@ -48,8 +48,10 @@ function PlaceAutocomplete({
 }) {
   const [text, setText] = useState(value?.name || "");
   const [suggestions, setSuggestions] = useState([]);
+  const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
   const timerRef = useRef(null);
+  const abortRef = useRef(null);
   const wrapRef = useRef(null);
 
   useEffect(() => {
@@ -61,19 +63,36 @@ function PlaceAutocomplete({
       if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false);
     };
     document.addEventListener("pointerdown", handleOutside);
-    return () => document.removeEventListener("pointerdown", handleOutside);
+    return () => {
+      document.removeEventListener("pointerdown", handleOutside);
+      clearTimeout(timerRef.current);
+      abortRef.current?.abort();
+    };
   }, []);
 
   const loadSuggestions = async (q) => {
     const key = (q || "").trim().toLowerCase();
-    if (placeCache.has(key)) { setSuggestions(placeCache.get(key)); return; }
+    abortRef.current?.abort();
+    if (placeCache.has(key)) {
+      setSuggestions(placeCache.get(key));
+      setLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setLoading(true);
     try {
-      const data = await searchPlaces(q);
+      const data = await searchPlaces(q, { signal: controller.signal });
+      if (controller.signal.aborted) return;
       const places = data.places || [];
-      if (placeCache.size > 100) placeCache.clear();
+      if (placeCache.size > 120) placeCache.clear();
       placeCache.set(key, places);
       setSuggestions(places);
-    } catch { setSuggestions([]); }
+    } catch (err) {
+      if (err?.name !== "AbortError") setSuggestions([]);
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
+    }
   };
 
   const handleChange = (e) => {
@@ -82,7 +101,7 @@ function PlaceAutocomplete({
     if (onEdit) onEdit();
     setOpen(true);
     clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => loadSuggestions(next), 140);
+    timerRef.current = setTimeout(() => loadSuggestions(next), 100);
   };
 
   return (
@@ -97,6 +116,7 @@ function PlaceAutocomplete({
           onFocus={() => { setOpen(true); loadSuggestions(text); }}
           onChange={handleChange}
         />
+        {loading && <span className="inline-spinner" aria-label="Searching places" />}
         {text && (
           <button
             type="button"
@@ -156,9 +176,26 @@ const isCurrentlyNight = () => {
 export default function App({ clerkEnabled = false }) {
   const [pathname, setPathname] = useState(() => window.location.pathname || "/");
   const initialNight = isCurrentlyNight();
-  const [theme, setTheme] = useState(() => (initialNight ? "dark" : "light"));
+  const savedTheme = (() => {
+    try {
+      const s = localStorage.getItem("safeguard_theme");
+      return s === "light" || s === "dark" ? s : null;
+    } catch {
+      return null;
+    }
+  })();
+  const [theme, setTheme] = useState(savedTheme || (initialNight ? "dark" : "light"));
   const userOverrodeNightRef = useRef(false);
-  const userOverrodeThemeRef = useRef(false);
+  const userOverrodeThemeRef = useRef(Boolean(savedTheme));
+
+  const handleToggleTheme = useCallback(() => {
+    userOverrodeThemeRef.current = true;
+    setTheme((prev) => {
+      const next = prev === "dark" ? "light" : "dark";
+      try { localStorage.setItem("safeguard_theme", next); } catch {}
+      return next;
+    });
+  }, []);
   const [presets, setPresets] = useState([]);
   const [activePresetId, setActivePresetId] = useState(null);
 
@@ -555,7 +592,7 @@ export default function App({ clerkEnabled = false }) {
       <Suspense fallback={<div style={{ padding: 24, textAlign: "center" }}>Loading Moderator Portal...</div>}>
         <AdminPortal
           theme={theme}
-          onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+          onToggleTheme={handleToggleTheme}
           onNavigateHome={() => navigateTo("/")}
           onVerificationEvent={(evt) => { pendingVerificationRef.current = evt; }}
         />
@@ -670,6 +707,16 @@ export default function App({ clerkEnabled = false }) {
         </button>
 
         <AuthButton clerkEnabled={clerkEnabled} />
+
+        <button
+          type="button"
+          className={`theme-toggle-btn ${theme}`}
+          onClick={handleToggleTheme}
+          aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+          title={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
+        >
+          {theme === "dark" ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}
+        </button>
       </div>
 
       {/* Pick-on-map helper banner */}
@@ -898,7 +945,11 @@ export default function App({ clerkEnabled = false }) {
                       style={{ fontSize: "0.72rem", padding: "2px 6px", width: "auto" }}
                       onClick={() => {
                         setCustomWeights(null);
-                        setWeightDraft({ lighting: 35, crime: 20, emergency_access: 20, infrastructure: 10, community: 15 });
+                        setWeightDraft(
+                          nightMode
+                            ? { lighting: 35, crime: 20, emergency_access: 20, infrastructure: 10, community: 15 }
+                            : { lighting: 25, crime: 25, emergency_access: 15, infrastructure: 15, community: 20 }
+                        );
                         if (origin && destination) runRouteSearch({ orig: origin, dest: destination, weights: null });
                       }}
                     >
@@ -994,9 +1045,20 @@ export default function App({ clerkEnabled = false }) {
           </section>
         )}
 
-        {/* Route cards */}
-        {(routes.length > 0 || routeError || verificationBanner) && (
+        {/* Route cards & smooth loading skeletons */}
+        {(loadingRoutes || routes.length > 0 || routeError || verificationBanner) && (
           <section className="results-list scroll-pane" aria-label="Route choices">
+            {loadingRoutes && routes.length === 0 && (
+              <div className="skeleton-stack" aria-label="Finding safest walking routes">
+                {[0, 1, 2].map((i) => (
+                  <div key={i} className="route-skeleton-card">
+                    <div className="skeleton-line short" />
+                    <div className="skeleton-line full" />
+                    <div className="skeleton-line med" />
+                  </div>
+                ))}
+              </div>
+            )}
             {verificationBanner && (
               <div className="verified-banner" role="status">
                 <div>
@@ -1029,6 +1091,7 @@ export default function App({ clerkEnabled = false }) {
                 isSelected={route.route_id === selectedRouteId}
                 isHighlighted={highlightedRouteIds.includes(route.route_id)}
                 confidence={routeConfidence}
+                theme={theme}
                 onSelect={setSelectedRouteId}
                 onShare={handleShareWalk}
               />
@@ -1050,10 +1113,7 @@ export default function App({ clerkEnabled = false }) {
       <button
         type="button"
         className={`gmaps-layers-card ${theme === "dark" ? "night" : "day"}`}
-        onClick={() => {
-          userOverrodeThemeRef.current = true;
-          setTheme((t) => (t === "dark" ? "light" : "dark"));
-        }}
+        onClick={handleToggleTheme}
         aria-label={theme === "dark" ? "Switch to daylight map" : "Switch to twilight night map"}
         title="Switch map layer (Daylight / Twilight)"
       >

@@ -4,23 +4,23 @@
   /* Google Maps Daylight (default) + Twilight Night support */
   --gblue: #1a73e8;
   --gblue-hover: #1557b0;
-  --bg-light: #eef2f6;
-  --bg-dark: #0b1020;
+  --bg-light: #f4f4f5;
+  --bg-dark: #000000;
 
   --surface-light: rgba(255, 255, 255, 0.96);
-  --surface-dark: rgba(18, 25, 45, 0.90);
+  --surface-dark: rgba(12, 12, 14, 0.94);
 
   --surface-elevated-light: #ffffff;
-  --surface-elevated-dark: #192340;
+  --surface-elevated-dark: #141416;
 
-  --border-light: #dadce0;
-  --border-dark: rgba(167, 187, 236, 0.16);
+  --border-light: rgba(0, 0, 0, 0.12);
+  --border-dark: rgba(255, 255, 255, 0.13);
 
-  --text-light: #202124;
-  --text-dark: #f2f5ff;
+  --text-light: #09090b;
+  --text-dark: #f5f5f7;
 
-  --muted-light: #5f6368;
-  --muted-dark: #a6b4d4;
+  --muted-light: #52525b;
+  --muted-dark: #a1a1aa;
 
   --amber-light: #e37400;
   --amber-dark: #f7c266;
@@ -166,7 +166,7 @@ body,
 }
 
 [data-map-theme="dark"] .leaflet-tile-pane {
-  filter: invert(1) hue-rotate(180deg) brightness(.88) saturate(.65);
+  filter: invert(1) hue-rotate(180deg) grayscale(1) contrast(1.08) brightness(0.84);
 }
 
 .map-tile-notice {
@@ -1662,4 +1662,190 @@ dialog::backdrop {
     font-weight: 500;
     font-size: 0.73rem;
   }
+}
+
+/* ── Modern Tactile Buttons, Focus Rings & Instant Loading States ── */
+.pill-btn,
+.icon-btn,
+.preset-chip,
+.swap-btn,
+.gmaps-directions-btn {
+  transition:
+    transform 0.14s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.18s ease,
+    background-color 0.18s ease,
+    border-color 0.18s ease;
+}
+
+.pill-btn:hover:not(:disabled),
+.icon-btn:hover:not(:disabled),
+.preset-chip:hover:not(:disabled),
+.swap-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(26, 115, 232, 0.16);
+}
+
+.pill-btn:active:not(:disabled),
+.icon-btn:active:not(:disabled),
+.preset-chip:active:not(:disabled),
+.gmaps-directions-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.pill-btn.primary {
+  background: linear-gradient(135deg, #1a73e8 0%, #1557b0 100%);
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: 0 4px 14px rgba(26, 115, 232, 0.32);
+}
+
+.pill-btn.primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #2b7de9 0%, #1a5fc1 100%);
+  box-shadow: 0 6px 18px rgba(26, 115, 232, 0.4);
+}
+
+.pill-btn:focus-visible,
+.icon-btn:focus-visible,
+.preset-chip:focus-visible,
+.mobile-route-pill:focus-visible {
+  outline: 2px solid var(--gblue);
+  outline-offset: 2px;
+}
+
+/* Inline autocomplete search spinner */
+.inline-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--border);
+  border-top-color: var(--gblue);
+  border-radius: 50%;
+  flex-shrink: 0;
+  animation: spin 0.65s linear infinite;
+}
+
+/* Smooth shimmer skeleton cards while routing */
+.skeleton-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.route-skeleton-card {
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.skeleton-line {
+  height: 12px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    rgba(148, 163, 184, 0.16) 25%,
+    rgba(148, 163, 184, 0.32) 50%,
+    rgba(148, 163, 184, 0.16) 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.2s ease-in-out infinite;
+}
+
+.skeleton-line.short { width: 42%; height: 14px; }
+.skeleton-line.med { width: 68%; }
+.skeleton-line.full { width: 96%; }
+
+@keyframes shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* ── Persistent Circular Light/Dark Toggle & Enhanced Button Polish ── */
+.theme-toggle-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.14);
+  transition:
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease;
+}
+
+.theme-toggle-btn:hover {
+  transform: translateY(-1px) rotate(12deg);
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.2);
+}
+
+.theme-toggle-btn:active {
+  transform: scale(0.94);
+}
+
+.theme-toggle-btn.dark {
+  background: #192340;
+  color: #f7c266;
+  border-color: rgba(247, 194, 102, 0.35);
+}
+
+.theme-toggle-btn.light {
+  background: #ffffff;
+  color: #1a73e8;
+  border-color: #dadce0;
+}
+
+.theme-toggle-btn:focus-visible {
+  outline: 2px solid var(--gblue);
+  outline-offset: 2px;
+}
+
+.pill-btn {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+}
+
+.pill-btn.active {
+  background: linear-gradient(135deg, rgba(26, 115, 232, 0.14), rgba(26, 115, 232, 0.06));
+  border-color: rgba(26, 115, 232, 0.45);
+  color: var(--gblue);
+}
+
+:root[data-theme="dark"] .pill-btn.active {
+  background: linear-gradient(135deg, rgba(247, 194, 102, 0.2), rgba(247, 194, 102, 0.08));
+  border-color: rgba(247, 194, 102, 0.45);
+  color: var(--amber);
+}
+
+/* ── Matte Black Dark Mode Left Rail & High-Contrast Safora Logo ── */
+:root[data-theme="dark"] .gmaps-rail {
+  background: #0a0a0c;
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow: 2px 0 18px rgba(0, 0, 0, 0.55);
+}
+
+:root[data-theme="dark"] .rail-item:hover,
+:root[data-theme="dark"] .rail-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+:root[data-theme="dark"] .rail-logo {
+  background: #ffffff;
+  border-radius: 10px;
+  padding: 4px 6px;
+}
+
+:root[data-theme="dark"] .theme-toggle-btn.dark {
+  background: #0a0a0c;
+  border-color: rgba(255, 255, 255, 0.14);
 }

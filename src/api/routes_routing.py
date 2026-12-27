@@ -117,7 +117,6 @@ async def compare_routes(request: Request):
     preferred_ranking = body.get("preferred_ranking", "balanced")
     if not isinstance(preferred_ranking, str) or preferred_ranking not in {"fastest", "safest", "balanced"}:
         raise ApiError(400, "preferred_ranking must be fastest, safest, or balanced.")
-    _validate_optional_weights(body.get("weights"))
     if "night_mode" in body and not isinstance(body["night_mode"], bool):
         raise ApiError(400, "night_mode must be a boolean.")
 

@@ -53,6 +53,7 @@ export default function RouteCard({
   isSelected,
   isHighlighted,
   confidence,
+  theme = "light",
   onSelect,
   onShare,
 }) {
@@ -66,7 +67,7 @@ export default function RouteCard({
 
   const isSafest = (route.tags || []).includes("safest");
   const isFastest = (route.tags || []).includes("fastest");
-  const safetyMeta = getSafetyColorMeta(route.safety_score, route.data_coverage);
+  const safetyMeta = getSafetyColorMeta(route.safety_score, route.data_coverage, theme);
 
   const peers = alternatives.filter(r => r !== route && r.data_coverage === "supported");
   const runnerUp = peers.sort((a, b) => b.safety_score - a.safety_score)[0];
@@ -123,7 +124,7 @@ export default function RouteCard({
       </div>
 
       {explanation && <p>{explanation}</p>}
-      <SegmentBar segments={route.segments} dataCoverage={route.data_coverage} />
+      <SegmentBar segments={route.segments} dataCoverage={route.data_coverage} theme={theme} />
       <p className={`route-observation ${tone}`}>
         {tone === "warn" ? (
           <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 2 }} aria-hidden="true" />

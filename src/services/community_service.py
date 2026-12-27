@@ -22,6 +22,7 @@ from src.processing.report_validation import (
     normalize_category
 )
 from src.services.incident_classifier import IncidentClassifier
+from src.services.ml_incident_classifier import HybridIncidentClassifier
 from src.services.report_analysis import DuplicateDetector, ReportAggregator
 from src.storage.report_store import ReportStore, DuplicateReportIdError
 from src.services.verification_events import build_verification_event, VerificationEvent
@@ -37,11 +38,11 @@ class CommunityReportService:
     def __init__(
         self,
         store: Optional[ReportStore] = None,
-        classifier: Optional[IncidentClassifier] = None,
+        classifier: Optional[Any] = None,
         duplicate_detector: Optional[DuplicateDetector] = None
     ):
         self.store = store or ReportStore()
-        self.classifier = classifier or IncidentClassifier()
+        self.classifier = classifier or HybridIncidentClassifier()
         self.duplicate_detector = duplicate_detector or DuplicateDetector()
 
     def submit_report(self, payload: Dict[str, Any]) -> Tuple[CommunityReport, Dict[str, Any]]:
@@ -127,8 +128,19 @@ class CommunityReportService:
     _IMAGE_DATA_RE = re.compile(r"^data:image/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=\s]+)$", re.IGNORECASE)
     _MAX_IMAGE_BYTES = 1500 * 1024
 
+    @staticmethod
+    def _has_valid_image_signature(raw_bytes: bytes, ext: str) -> bool:
+        """Verify actual file magic bytes match the declared image extension."""
+        if ext == "jpg":
+            return raw_bytes.startswith(b"\xff\xd8\xff")
+        if ext == "png":
+            return raw_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+        if ext == "webp":
+            return len(raw_bytes) >= 12 and raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WEBP"
+        return False
+
     def _save_report_image(self, data_uri: str) -> str:
-        """Validates a base64 image data URI and writes it to data/uploads/."""
+        """Validates a base64 image data URI (MIME, size, magic bytes) and writes it to data/uploads/."""
         match = self._IMAGE_DATA_RE.match(data_uri)
         if not match:
             raise ReportValidationError(["Attached image must be a valid JPEG, PNG, or WebP file."])
@@ -141,6 +153,8 @@ class CommunityReportService:
             raise ReportValidationError(["Attached image is corrupted or invalid base64."])
         if len(raw_bytes) == 0 or len(raw_bytes) > self._MAX_IMAGE_BYTES:
             raise ReportValidationError(["Attached image must be smaller than 1.5 MB."])
+        if not self._has_valid_image_signature(raw_bytes, ext):
+            raise ReportValidationError(["Attached image content does not match its declared JPEG, PNG, or WebP format."])
 
         uploads_dir = os.environ.get("SAFEGUARD_UPLOADS_DIR") or "data/uploads"
         os.makedirs(uploads_dir, exist_ok=True)

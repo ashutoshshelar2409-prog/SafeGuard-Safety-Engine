@@ -3,6 +3,14 @@ const RAW_BASE =
     ? import.meta.env.VITE_API_BASE.replace(/\/$/, "")
     : "";
 const API_BASE = RAW_BASE ? (RAW_BASE.endsWith("/api") ? RAW_BASE : `${RAW_BASE}/api`) : "/api";
+const API_ORIGIN = RAW_BASE ? RAW_BASE.replace(/\/api$/, "") : "";
+
+/** Resolve a backend-relative `/api/...` path against the configured API origin. */
+export function resolveApiUrl(path) {
+  if (!path || typeof path !== "string") return "";
+  if (!path.startsWith("/")) return path;
+  return `${API_ORIGIN}${path}`;
+}
 
 async function parseJsonResponse(res) {
   const data = await res.json().catch(() => {
@@ -22,9 +30,9 @@ export async function fetchPresets() {
   return parseJsonResponse(res);
 }
 
-export async function searchPlaces(query) {
+export async function searchPlaces(query, { signal } = {}) {
   const q = encodeURIComponent(query || "");
-  const res = await fetch(`${API_BASE}/places/search?q=${q}&limit=6`);
+  const res = await fetch(`${API_BASE}/places/search?q=${q}&limit=6`, { signal });
   return parseJsonResponse(res);
 }
 
@@ -129,6 +137,16 @@ export async function voteOnReport(reportId, vote) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ vote }),
+  });
+  return parseJsonResponse(res);
+}
+
+export async function classifyReportText(description, { signal } = {}) {
+  const res = await fetch(`${API_BASE}/reports/classify`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ description }),
+    signal,
   });
   return parseJsonResponse(res);
 }

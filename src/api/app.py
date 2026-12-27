@@ -51,7 +51,7 @@ def _build_report_service(
 
     store_cfg = os.environ.get("SAFEGUARD_REPORT_STORE", "sqlite").lower()
     if store_cfg == "postgres":
-        dsn = os.environ.get("SAFEGUARD_DB_DSN") or os.environ.get("SAFEGFUARD_DB_DSN")
+        dsn = os.environ.get("SAFEGUARD_DB_DSN")
         if not dsn:
             raise ValueError("SAFEGUARD_DB_DSN must be set when SAFEGUARD_REPORT_STORE=postgres")
         from src.storage.postgres_store import PostgresReportStore

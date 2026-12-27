@@ -157,7 +157,7 @@ class OSRMProvider(RoutingProvider):
             f"?overview=full&geometries=geojson&alternatives={alt_param}&steps=false"
         )
 
-    def _fetch_osrm_routes(self, url: str) -> List[Route]:
+    def _fetch_osrm_routes(self, url: str, timeout_override: Optional[float] = None) -> List[Route]:
         """Execute a single OSRM HTTP request and normalize returned Route objects."""
         headers = {
             "User-Agent": self.user_agent,
@@ -166,7 +166,7 @@ class OSRMProvider(RoutingProvider):
 
         req = urllib.request.Request(url, headers=headers)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout_seconds) as response:
+            with urllib.request.urlopen(req, timeout=timeout_override or self.timeout_seconds) as response:
                 status_code = response.getcode()
                 if status_code != 200:
                     raise RoutingAPIError(f"OSRM returned HTTP status {status_code}")
@@ -287,7 +287,10 @@ class OSRMProvider(RoutingProvider):
             if waypoints:
                 def _query_via(wp: Coordinate) -> List[Route]:
                     try:
-                        return self._fetch_osrm_routes(self._build_url(request, via=wp))
+                        return self._fetch_osrm_routes(
+                            self._build_url(request, via=wp),
+                            timeout_override=min(self.timeout_seconds, 2.5),
+                        )
                     except RoutingError:
                         return []
 

@@ -1,22 +1,30 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Lightbulb,
   AlertOctagon,
   ShieldAlert,
+  Eye,
+  Wrench,
   MessageSquarePlus,
   MapPin,
+  Sparkles,
   X,
   Camera,
   Trash2,
 } from "lucide-react";
+import { classifyReportText } from "../api";
 import { useDialogModal } from "../useDialogLightDismiss";
 
 const CATEGORIES = [
   { id: "poor_lighting", label: "Dark / Broken Light", icon: Lightbulb },
   { id: "road_hazard", label: "Broken Path / Pothole", icon: AlertOctagon },
   { id: "harassment", label: "Harassment", icon: ShieldAlert },
+  { id: "suspicious_activity", label: "Suspicious Activity", icon: Eye },
+  { id: "infrastructure_problem", label: "Infrastructure", icon: Wrench },
   { id: "other", label: "General concern", icon: MessageSquarePlus },
 ];
+
+const CATEGORY_LABELS = Object.fromEntries(CATEGORIES.map((c) => [c.id, c.label]));
 
 const MAX_IMAGE_BYTES = 1.5 * 1024 * 1024; // 1.5 MB
 
@@ -47,8 +55,47 @@ export default function ReportModal({
   const [serverError, setServerError] = useState("");
   const [imageDataUrl, setImageDataUrl] = useState(null);
   const [imageError, setImageError] = useState("");
+  const [aiSuggestion, setAiSuggestion] = useState(null);
 
   useDialogModal(dialogRef, isOpen, onClose);
+
+  // Debounced live AI triage suggestion via hybrid lexical + TF-IDF/LogReg endpoint
+  useEffect(() => {
+    const trimmed = description.trim();
+    if (!isOpen || trimmed.length < 10) {
+      setAiSuggestion(null);
+      return undefined;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const res = await classifyReportText(trimmed, { signal: controller.signal });
+        const clf = res.classification;
+        if (
+          !controller.signal.aborted &&
+          clf &&
+          clf.suggested_category &&
+          clf.suggested_category !== "other" &&
+          Number(clf.confidence || 0) >= 0.45
+        ) {
+          setAiSuggestion({
+            category: clf.suggested_category,
+            confidence: Number(clf.confidence),
+            method: clf.method,
+            needsReview: Boolean(clf.needs_review),
+          });
+        } else if (!controller.signal.aborted) {
+          setAiSuggestion(null);
+        }
+      } catch {
+        if (!controller.signal.aborted) setAiSuggestion(null);
+      }
+    }, 350);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [description, isOpen]);
 
   const handleImageSelect = async (e) => {
     const file = e.target.files?.[0];
@@ -124,6 +171,7 @@ export default function ReportModal({
       setNoteInvalid(false);
       setImageDataUrl(null);
       setImageError("");
+      setAiSuggestion(null);
       onClose();
     } catch (err) {
       setServerError(err.message || "Could not submit report.");
@@ -228,6 +276,40 @@ export default function ReportModal({
             <div id="report-note-error" className="error-msg">
               <span role="img" aria-label="Error">!</span> Please enter at least 8 characters describing the spot.
             </div>
+            {aiSuggestion && aiSuggestion.category !== category && (
+              <div
+                role="status"
+                style={{
+                  marginTop: 6,
+                  padding: "6px 10px",
+                  borderRadius: 10,
+                  border: "1px solid var(--border)",
+                  background: "var(--surface)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  fontSize: "0.78rem",
+                }}
+              >
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  <Sparkles size={13} aria-hidden="true" />
+                  <span>
+                    AI suggests <strong>{CATEGORY_LABELS[aiSuggestion.category] || aiSuggestion.category}</strong>{" "}
+                    ({Math.round(aiSuggestion.confidence * 100)}%)
+                    {aiSuggestion.needsReview ? " · review needed" : ""}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  className="pill-btn"
+                  style={{ padding: "3px 10px", fontSize: "0.74rem", minHeight: 26 }}
+                  onClick={() => setCategory(aiSuggestion.category)}
+                >
+                  Apply
+                </button>
+              </div>
+            )}
           </div>
 
           <div>

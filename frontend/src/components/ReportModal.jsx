@@ -1,19 +1,22 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
-  Lightbulb,
   AlertOctagon,
-  ShieldAlert,
-  Eye,
-  Wrench,
-  MessageSquarePlus,
-  MapPin,
-  Sparkles,
-  X,
   Camera,
+  CheckCircle2,
+  Eye,
+  Lightbulb,
+  MapPin,
+  MessageSquarePlus,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
   Trash2,
+  Wrench,
+  X,
 } from "lucide-react";
 import { classifyReportText } from "../api";
 import { useDialogModal } from "../useDialogLightDismiss";
+import { Button } from "./ui/Primitives";
 
 const CATEGORIES = [
   { id: "poor_lighting", label: "Dark / Broken Light", icon: Lightbulb },
@@ -25,7 +28,6 @@ const CATEGORIES = [
 ];
 
 const CATEGORY_LABELS = Object.fromEntries(CATEGORIES.map((c) => [c.id, c.label]));
-
 const MAX_IMAGE_BYTES = 1.5 * 1024 * 1024; // 1.5 MB
 
 function readFileAsDataURL(file) {
@@ -35,6 +37,12 @@ function readFileAsDataURL(file) {
     reader.onerror = reject;
     reader.readAsDataURL(file);
   });
+}
+
+function formatFileSize(bytes) {
+  if (!bytes) return "";
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 export default function ReportModal({
@@ -54,15 +62,21 @@ export default function ReportModal({
   const [submitting, setSubmitting] = useState(false);
   const [serverError, setServerError] = useState("");
   const [imageDataUrl, setImageDataUrl] = useState(null);
+  const [imageMeta, setImageMeta] = useState(null);
   const [imageError, setImageError] = useState("");
   const [aiSuggestion, setAiSuggestion] = useState(null);
+  const [submittedResult, setSubmittedResult] = useState(null);
 
-  useDialogModal(dialogRef, isOpen, onClose);
+  useDialogModal(dialogRef, isOpen, () => {
+    setSubmittedResult(null);
+    setServerError("");
+    onClose();
+  });
 
   // Debounced live AI triage suggestion via hybrid lexical + TF-IDF/LogReg endpoint
   useEffect(() => {
     const trimmed = description.trim();
-    if (!isOpen || trimmed.length < 10) {
+    if (!isOpen || submittedResult || trimmed.length < 10) {
       setAiSuggestion(null);
       return undefined;
     }
@@ -81,7 +95,6 @@ export default function ReportModal({
           setAiSuggestion({
             category: clf.suggested_category,
             confidence: Number(clf.confidence),
-            method: clf.method,
             needsReview: Boolean(clf.needs_review),
           });
         } else if (!controller.signal.aborted) {
@@ -95,7 +108,7 @@ export default function ReportModal({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [description, isOpen]);
+  }, [description, isOpen, submittedResult]);
 
   const handleImageSelect = async (e) => {
     const file = e.target.files?.[0];
@@ -115,6 +128,7 @@ export default function ReportModal({
     try {
       const dataUrl = await readFileAsDataURL(file);
       setImageDataUrl(dataUrl);
+      setImageMeta({ name: file.name, size: file.size });
     } catch {
       setImageError("Could not read the image file.");
     }
@@ -123,7 +137,7 @@ export default function ReportModal({
 
   const handleUseMySpot = () => {
     if (!navigator.geolocation) {
-      setServerError("Location is not available on this device — tap Pick on Map instead.");
+      setServerError("Location is not available on this device. Choose Pick spot on map instead.");
       return;
     }
     navigator.geolocation.getCurrentPosition(
@@ -137,18 +151,34 @@ export default function ReportModal({
         });
       },
       () => {
-        setServerError("Could not read GPS — tap Pick on Map to choose the spot.");
+        setServerError("Could not read GPS. Choose Pick spot on map to pin the location.");
       },
       { timeout: 6000 }
     );
   };
 
+  const resetForm = () => {
+    setDescription("");
+    setNoteInvalid(false);
+    setImageDataUrl(null);
+    setImageMeta(null);
+    setImageError("");
+    setAiSuggestion(null);
+    setServerError("");
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submitting) return;
     setServerError("");
 
     if (!Number.isFinite(pickedLocation?.latitude) || !Number.isFinite(pickedLocation?.longitude)) {
-      setServerError("Please pick a spot on the map first.");
+      setServerError("Please pin a location on the map or use your current spot first.");
+      return;
+    }
+
+    if (description.trim().length < 8) {
+      setNoteInvalid(true);
       return;
     }
 
@@ -165,238 +195,269 @@ export default function ReportModal({
         payload.image_data = imageDataUrl;
       }
 
-      await onSubmit(payload);
-
-      setDescription("");
-      setNoteInvalid(false);
-      setImageDataUrl(null);
-      setImageError("");
-      setAiSuggestion(null);
-      onClose();
+      const response = await onSubmit(payload);
+      resetForm();
+      setSubmittedResult({
+        reportId: response?.report?.report_id || null,
+        status: response?.report?.review_status || "pending",
+        duplicateDetected: Boolean(response?.metadata?.duplicate_detected),
+      });
     } catch (err) {
-      setServerError(err.message || "Could not submit report.");
+      setServerError(err.message || "Could not submit report. Please try again.");
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleDone = () => {
+    setSubmittedResult(null);
+    onClose();
   };
 
   return (
     <dialog
       ref={dialogRef}
       closedby="any"
+      className="safora-dialog"
       aria-labelledby="report-dialog-title"
     >
-      <div className="dialog-inner" style={{ maxHeight: "90dvh", overflowY: "auto" }}>
+      <div className="dialog-inner">
         <div className="dialog-header">
-          <h1 id="report-dialog-title">Spot something on your walk?</h1>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Close report dialog"
-            onClick={onClose}
-          >
-            <X size={16} />
-          </button>
-        </div>
-
-        <p className="dialog-sub">
-          Your name, phone, and device are never stored. Reports help other walkers once verified by a moderator.
-        </p>
-
-        <div className="category-grid" role="group" aria-label="Issue type">
-          {CATEGORIES.map((cat) => {
-            const Icon = cat.icon;
-            return (
-              <button
-                key={cat.id}
-                type="button"
-                className={`category-tile ${category === cat.id ? "active" : ""}`}
-                onClick={() => setCategory(cat.id)}
-              >
-                <Icon size={18} style={{ color: "var(--amber)", flexShrink: 0 }} aria-hidden="true" />
-                <span>{cat.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-          <button
-            type="button"
-            className="pill-btn"
-            onClick={() => onRequestMapPick({ pickFromMap: true })}
-          >
-            <MapPin size={14} aria-hidden="true" />
-            Pick spot on map
-          </button>
-          <button type="button" className="pill-btn" onClick={handleUseMySpot}>
-            Use my spot
-          </button>
-          {pickedLocation && (
-            <span className="hint">
-              Spot pinned ({pickedLocation.latitude.toFixed(4)}, {pickedLocation.longitude.toFixed(4)})
-            </span>
-          )}
-        </div>
-
-        <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <div className="field">
-            <label>
-              Severity{" "}
-              <select value={severity} onChange={(e) => setSeverity(Number(e.target.value))}>
-                {[1, 2, 3, 4, 5].map((n) => (
-                  <option key={n} value={n}>
-                    {n}{n === 1 ? " (low)" : n === 5 ? " (high)" : ""}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label htmlFor="report-note">What did you notice?</label>
-            <span id="report-note-hint" className="hint">
-              Example: Broken streetlight near the hostel gate (at least 8 characters)
-            </span>
-            <textarea
-              id="report-note"
-              rows={3}
-              required
-              minLength={8}
-              maxLength={400}
-              autoFocus
-              aria-invalid={noteInvalid ? "true" : "false"}
-              aria-describedby={noteInvalid ? "report-note-hint report-note-error" : "report-note-hint"}
-              placeholder="Write one short line to help the next walker..."
-              value={description}
-              onBlur={(e) => setNoteInvalid(!e.target.validity.valid)}
-              onInvalid={() => setNoteInvalid(true)}
-              onChange={(e) => {
-                setDescription(e.target.value);
-                if (noteInvalid && e.target.validity.valid) setNoteInvalid(false);
-              }}
-            />
-            <div id="report-note-error" className="error-msg">
-              <span role="img" aria-label="Error">!</span> Please enter at least 8 characters describing the spot.
-            </div>
-            {aiSuggestion && aiSuggestion.category !== category && (
-              <div
-                role="status"
-                style={{
-                  marginTop: 6,
-                  padding: "6px 10px",
-                  borderRadius: 10,
-                  border: "1px solid var(--border)",
-                  background: "var(--surface)",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 8,
-                  fontSize: "0.78rem",
-                }}
-              >
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                  <Sparkles size={13} aria-hidden="true" />
-                  <span>
-                    AI suggests <strong>{CATEGORY_LABELS[aiSuggestion.category] || aiSuggestion.category}</strong>{" "}
-                    ({Math.round(aiSuggestion.confidence * 100)}%)
-                    {aiSuggestion.needsReview ? " · review needed" : ""}
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  className="pill-btn"
-                  style={{ padding: "3px 10px", fontSize: "0.74rem", minHeight: 26 }}
-                  onClick={() => setCategory(aiSuggestion.category)}
-                >
-                  Apply
-                </button>
-              </div>
-            )}
-          </div>
-
           <div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
-              <span style={{ fontSize: "0.82rem", fontWeight: 600 }}>Add a photo (optional)</span>
-              <span style={{ fontSize: "0.68rem", color: "var(--muted)" }}>(JPEG/PNG/WebP ≤ 1.5 MB)</span>
+            <h2 id="report-dialog-title">
+              {submittedResult ? "Report submitted for review" : "Report an issue"}
+            </h2>
+            {!submittedResult && (
+              <p className="dialog-sub">
+                Share a street hazard or lighting concern so moderators can verify it for nearby walkers.
+              </p>
+            )}
+          </div>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Close report dialog"
+            onClick={handleDone}
+          >
+            <X size={17} />
+          </Button>
+        </div>
+
+        {submittedResult ? (
+          <div className="report-success-box" role="status">
+            <div className="report-success-icon" aria-hidden="true">
+              <CheckCircle2 size={28} />
+            </div>
+            <p className="report-success-copy">
+              The server received your report{submittedResult.reportId ? ` (${submittedResult.reportId})` : ""}.
+              A human moderator will review it before it appears publicly on routes and maps.
+            </p>
+            <div className="report-success-meta">
+              <span className={`status-pill ${submittedResult.status}`}>
+                Status: {submittedResult.status}
+              </span>
+              {submittedResult.duplicateDetected && (
+                <span className="status-pill pending">
+                  Flagged as possible duplicate for moderator check
+                </span>
+              )}
+            </div>
+            <div className="dialog-footer">
+              <Button variant="secondary" onClick={() => setSubmittedResult(null)}>
+                Submit another
+              </Button>
+              <Button variant="primary" onClick={handleDone}>
+                Done
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={handleSubmit} className="report-form">
+            <div className="privacy-banner">
+              <ShieldCheck size={16} aria-hidden="true" />
+              <div>
+                <strong>Public vs. private:</strong> Category, description, and pinned location become public
+                only after moderator verification. Evidence photos remain moderator-only. Names, phone numbers,
+                and device IDs are never stored.
+              </div>
             </div>
 
-            {imageDataUrl ? (
-              <div style={{ position: "relative", display: "inline-block" }}>
-                <img
-                  src={imageDataUrl}
-                  alt="Preview"
-                  style={{
-                    width: "100%",
-                    maxHeight: 180,
-                    objectFit: "cover",
-                    borderRadius: 10,
-                    border: "1px solid var(--border)",
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => { setImageDataUrl(null); setImageError(""); }}
-                  style={{
-                    position: "absolute",
-                    top: 6,
-                    right: 6,
-                    background: "rgba(0,0,0,0.6)",
-                    border: "none",
-                    borderRadius: "50%",
-                    width: 28,
-                    height: 28,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    cursor: "pointer",
-                    color: "#fff",
-                  }}
-                  aria-label="Remove photo"
+            <fieldset className="form-fieldset">
+              <legend className="field-label">1. Category</legend>
+              <div className="category-grid">
+                {CATEGORIES.map((cat) => {
+                  const Icon = cat.icon;
+                  const active = category === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      className={`category-tile ${active ? "active" : ""}`}
+                      aria-pressed={active}
+                      onClick={() => setCategory(cat.id)}
+                    >
+                      <Icon size={16} aria-hidden="true" />
+                      <span>{cat.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            <div className="field">
+              <span className="field-label">2. Location</span>
+              <div className="location-picker-row">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => onRequestMapPick({ pickFromMap: true })}
                 >
-                  <Trash2 size={13} />
-                </button>
+                  <MapPin size={14} aria-hidden="true" />
+                  Pick spot on map
+                </Button>
+                <Button variant="secondary" size="sm" onClick={handleUseMySpot}>
+                  Use my current spot
+                </Button>
               </div>
-            ) : (
-              <button
-                type="button"
-                className="pill-btn"
-                style={{ gap: 6 }}
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <Camera size={14} />
-                Choose photo
-              </button>
-            )}
-
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              style={{ display: "none" }}
-              onChange={handleImageSelect}
-              aria-label="Upload photo"
-            />
-
-            {imageError && (
-              <div style={{ color: "var(--coral)", fontSize: "0.78rem", marginTop: 4 }}>
-                {imageError}
-              </div>
-            )}
-          </div>
-
-          {serverError && (
-            <div role="alert" style={{ color: "var(--coral)", fontSize: "0.82rem", fontWeight: 600 }}>
-              {serverError}
+              {pickedLocation ? (
+                <span className="hint location-confirmed">
+                  Spot pinned at {pickedLocation.latitude.toFixed(4)}, {pickedLocation.longitude.toFixed(4)}
+                </span>
+              ) : (
+                <span className="hint">Required: pick a spot on the map or use GPS.</span>
+              )}
             </div>
-          )}
 
-          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, paddingTop: 4 }}>
-            <button type="button" className="pill-btn" onClick={onClose}>
-              Cancel
-            </button>
-            <button type="submit" className="pill-btn primary" disabled={submitting}>
-              {submitting ? "Sending..." : "Send report"}
-            </button>
-          </div>
-        </form>
+            <div className="field">
+              <label htmlFor="report-severity" className="field-label">
+                3. Severity
+              </label>
+              <select
+                id="report-severity"
+                className="form-select"
+                value={severity}
+                onChange={(e) => setSeverity(Number(e.target.value))}
+              >
+                <option value={1}>1 — Minor concern</option>
+                <option value={2}>2 — Low</option>
+                <option value={3}>3 — Moderate</option>
+                <option value={4}>4 — Significant</option>
+                <option value={5}>5 — High urgency</option>
+              </select>
+            </div>
+
+            <div className="field">
+              <label htmlFor="report-note" className="field-label">
+                4. What did you notice?
+              </label>
+              <span id="report-note-hint" className="hint">
+                Short, factual note (at least 8 characters). Example: Broken streetlight near the hostel gate.
+              </span>
+              <textarea
+                id="report-note"
+                rows={3}
+                required
+                minLength={8}
+                maxLength={400}
+                aria-invalid={noteInvalid ? "true" : "false"}
+                aria-describedby={noteInvalid ? "report-note-hint report-note-error" : "report-note-hint"}
+                placeholder="Describe what future walkers should know..."
+                value={description}
+                onBlur={(e) => setNoteInvalid(!e.target.validity.valid)}
+                onInvalid={() => setNoteInvalid(true)}
+                onChange={(e) => {
+                  setDescription(e.target.value);
+                  if (noteInvalid && e.target.validity.valid) setNoteInvalid(false);
+                }}
+              />
+              <div id="report-note-error" className="error-msg">
+                Please enter at least 8 characters describing the issue.
+              </div>
+
+              {aiSuggestion && aiSuggestion.category !== category && (
+                <div className="ai-suggestion-box" role="status">
+                  <div className="ai-suggestion-copy">
+                    <Sparkles size={14} aria-hidden="true" />
+                    <span>
+                      <strong>AI suggestion:</strong> {CATEGORY_LABELS[aiSuggestion.category] || aiSuggestion.category}{" "}
+                      ({Math.round(aiSuggestion.confidence * 100)}% model confidence). You choose the final category.
+                    </span>
+                  </div>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setCategory(aiSuggestion.category)}
+                  >
+                    Apply
+                  </Button>
+                </div>
+              )}
+            </div>
+
+            <div className="field">
+              <span className="field-label">5. Optional photo (moderator-only)</span>
+              <span className="hint">JPEG, PNG, or WebP up to 1.5 MB. Content signature is validated server-side.</span>
+
+              {imageDataUrl ? (
+                <div className="upload-preview-card">
+                  <img src={imageDataUrl} alt="Selected report evidence preview" className="upload-thumb" />
+                  <div className="upload-meta">
+                    <span className="upload-name">{imageMeta?.name || "Attached photo"}</span>
+                    <span className="hint">{formatFileSize(imageMeta?.size)}</span>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Remove attached photo"
+                    onClick={() => {
+                      setImageDataUrl(null);
+                      setImageMeta(null);
+                      setImageError("");
+                    }}
+                  >
+                    <Trash2 size={15} />
+                  </Button>
+                </div>
+              ) : (
+                <div>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <Camera size={14} aria-hidden="true" />
+                    Choose photo
+                  </Button>
+                </div>
+              )}
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="visually-hidden"
+                onChange={handleImageSelect}
+                aria-label="Upload optional evidence photo"
+              />
+              {imageError && <div className="inline-error" role="alert">{imageError}</div>}
+            </div>
+
+            {serverError && (
+              <div className="form-error-banner" role="alert">
+                {serverError}
+              </div>
+            )}
+
+            <div className="dialog-footer">
+              <Button variant="secondary" onClick={handleDone} disabled={submitting}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" disabled={submitting}>
+                {submitting ? "Submitting..." : "Submit report"}
+              </Button>
+            </div>
+          </form>
+        )}
       </div>
     </dialog>
   );

@@ -1,44 +1,56 @@
-import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowRight,
   ArrowUpDown,
-  Bookmark,
+  Building2,
+  Compass,
   Crosshair,
-  History,
-  Layers,
+  Flag,
+  Footprints,
+  Hospital,
+  Lightbulb,
   MapPin,
-  Menu,
+  MessageSquareWarning,
   Moon,
-  Navigation,
-  Plus,
+  RefreshCw,
   Search,
-  Shield,
+  ShieldAlert,
   SlidersHorizontal,
-  Sun,
   X,
 } from "lucide-react";
 import {
   calculateRoutes,
   compareExactRoutes,
   fetchPresets,
+  fetchPublicSummary,
   fetchReports,
   getEventsUrl,
   searchPlaces,
   submitReport,
+  voteOnReport,
 } from "./api";
-import logo from "./assets/logo.png";
-import AuthButton from "./components/AuthButton";
+import AppFooter from "./components/AppFooter";
+import AppHeader from "./components/AppHeader";
+import ReportCard from "./components/ReportCard";
 import ReportModal from "./components/ReportModal";
 import RouteCard from "./components/RouteCard";
 import RouteMap from "./components/RouteMap";
-import { getSafetyColorMeta } from "./safetyColors";
+import {
+  Button,
+  EmptyState,
+  ErrorState,
+  LoadingState,
+} from "./components/ui/Primitives";
 
 const AdminPortal = lazy(() => import("./components/AdminPortal"));
 
-// ── Place autocomplete ────────────────────────────────────────────────────────
+// ── Accessible Place Autocomplete ─────────────────────────────────────────────
 const placeCache = new Map();
 
 function PlaceAutocomplete({
+  id,
   label,
+  placeholder,
   icon,
   value,
   onSelectPlace,
@@ -55,7 +67,7 @@ function PlaceAutocomplete({
   const wrapRef = useRef(null);
 
   useEffect(() => {
-    if (value?.name) setText(value.name);
+    setText(value?.name || "");
   }, [value]);
 
   useEffect(() => {
@@ -106,25 +118,39 @@ function PlaceAutocomplete({
 
   return (
     <div className="place-field" ref={wrapRef}>
-      <div className="place-input-wrap">
-        {icon}
+      <label htmlFor={id} className="field-label">
+        {label}
+      </label>
+      <div className="input-shell">
+        <span className="input-icon" aria-hidden="true">
+          {icon}
+        </span>
         <input
+          id={id}
           type="text"
-          aria-label={label}
-          placeholder={label}
+          autoComplete="off"
+          placeholder={placeholder}
           value={text}
-          onFocus={() => { setOpen(true); loadSuggestions(text); }}
+          onFocus={() => {
+            setOpen(true);
+            loadSuggestions(text);
+          }}
           onChange={handleChange}
         />
-        {loading && <span className="inline-spinner" aria-label="Searching places" />}
+        {loading && <span className="inline-spinner" aria-label="Searching locations" />}
         {text && (
           <button
             type="button"
             className="input-clear-btn"
             aria-label={`Clear ${label}`}
-            onClick={() => { setText(""); if (onEdit) onEdit(); setOpen(true); loadSuggestions(""); }}
+            onClick={() => {
+              setText("");
+              if (onEdit) onEdit();
+              setOpen(true);
+              loadSuggestions("");
+            }}
           >
-            <X size={13} />
+            <X size={14} />
           </button>
         )}
       </div>
@@ -137,16 +163,25 @@ function PlaceAutocomplete({
               role="option"
               className="suggestion-item gps-option"
               onClick={() => {
-                const gpsPlace = { id: "live_gps", name: "Your location", area: "Live GPS", latitude: liveGps.latitude, longitude: liveGps.longitude, isLiveGps: true };
+                const gpsPlace = {
+                  id: "live_gps",
+                  name: "Your location",
+                  area: "Live GPS",
+                  latitude: liveGps.latitude,
+                  longitude: liveGps.longitude,
+                  isLiveGps: true,
+                };
                 setText("Your location");
                 setOpen(false);
                 onSelectPlace(gpsPlace);
               }}
             >
-              <span className="suggestion-name" style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--gblue)" }}>
-                <Crosshair size={14} /> Your location (GPS)
+              <span className="suggestion-name suggestion-gps">
+                <Crosshair size={14} aria-hidden="true" /> Your current location (GPS)
               </span>
-              <span className="suggestion-sub">{liveGps.latitude.toFixed(4)}, {liveGps.longitude.toFixed(4)}</span>
+              <span className="suggestion-sub">
+                {liveGps.latitude.toFixed(4)}, {liveGps.longitude.toFixed(4)}
+              </span>
             </button>
           )}
           {suggestions.map((place) => (
@@ -155,10 +190,16 @@ function PlaceAutocomplete({
               type="button"
               role="option"
               className="suggestion-item"
-              onClick={() => { setText(place.name); setOpen(false); onSelectPlace(place); }}
+              onClick={() => {
+                setText(place.name);
+                setOpen(false);
+                onSelectPlace(place);
+              }}
             >
               <span className="suggestion-name">{place.name}</span>
-              <span className="suggestion-sub">{[place.area, place.subtitle].filter(Boolean).join(" · ")}</span>
+              <span className="suggestion-sub">
+                {[place.area, place.subtitle].filter(Boolean).join(" · ")}
+              </span>
             </button>
           ))}
         </div>
@@ -172,7 +213,44 @@ const isCurrentlyNight = () => {
   return hour >= 18 || hour < 6;
 };
 
-// ── Main App ──────────────────────────────────────────────────────────────────
+const SAFETY_FACTORS = [
+  {
+    icon: Lightbulb,
+    title: "Street lighting",
+    desc: "Evaluates OpenStreetMap lighting coverage and light density per 100 m, adjusted for verified darkness reports.",
+  },
+  {
+    icon: ShieldAlert,
+    title: "Historical crime data",
+    desc: "Normalizes available historical counts per kilometre to avoid penalizing longer walks unfairly.",
+  },
+  {
+    icon: Hospital,
+    title: "Emergency access",
+    desc: "Considers distance to the nearest mapped police station and hospital along each candidate route.",
+  },
+  {
+    icon: Footprints,
+    title: "Road & walkway quality",
+    desc: "Reviews road condition and pedestrian infrastructure availability along ~300 m route stretches.",
+  },
+  {
+    icon: MessageSquareWarning,
+    title: "Verified community reports",
+    desc: "Includes human-verified local reports with 15-day recency decay and walker resolution votes.",
+  },
+];
+
+const REPORT_CATEGORY_FILTERS = [
+  { value: "all", label: "All categories" },
+  { value: "poor_lighting", label: "Poor lighting" },
+  { value: "road_hazard", label: "Road hazard" },
+  { value: "harassment", label: "Harassment" },
+  { value: "suspicious_activity", label: "Suspicious activity" },
+  { value: "infrastructure_problem", label: "Infrastructure" },
+  { value: "other", label: "Other" },
+];
+
 export default function App({ clerkEnabled = false }) {
   const [pathname, setPathname] = useState(() => window.location.pathname || "/");
   const initialNight = isCurrentlyNight();
@@ -184,7 +262,9 @@ export default function App({ clerkEnabled = false }) {
       return null;
     }
   })();
-  const [theme, setTheme] = useState(savedTheme || (initialNight ? "dark" : "light"));
+
+  // Default to calm warm-neutral light mode per design direction unless user saved dark
+  const [theme, setTheme] = useState(savedTheme || "light");
   const userOverrodeNightRef = useRef(false);
   const userOverrodeThemeRef = useRef(Boolean(savedTheme));
 
@@ -192,23 +272,26 @@ export default function App({ clerkEnabled = false }) {
     userOverrodeThemeRef.current = true;
     setTheme((prev) => {
       const next = prev === "dark" ? "light" : "dark";
-      try { localStorage.setItem("safeguard_theme", next); } catch {}
+      try {
+        localStorage.setItem("safeguard_theme", next);
+      } catch {}
       return next;
     });
   }, []);
+
   const [presets, setPresets] = useState([]);
   const [activePresetId, setActivePresetId] = useState(null);
-
   const [liveGps, setLiveGps] = useState(null);
   const [origin, setOrigin] = useState(null);
   const [destination, setDestination] = useState(null);
   const userEditedOriginRef = useRef(false);
 
-  const [directionsOpen, setDirectionsOpen] = useState(false);
-  const [railPanel, setRailPanel] = useState(null); // null | 'saved' | 'recents' | 'leaderboard'
   const [recentRoutes, setRecentRoutes] = useState(() => {
-    try { return JSON.parse(localStorage.getItem("safeguard_recent_routes") || "[]"); }
-    catch { return []; }
+    try {
+      return JSON.parse(localStorage.getItem("safeguard_recent_routes") || "[]");
+    } catch {
+      return [];
+    }
   });
 
   const [rankingMode, setRankingMode] = useState("safest");
@@ -226,10 +309,16 @@ export default function App({ clerkEnabled = false }) {
   const [selectedRouteId, setSelectedRouteId] = useState(null);
   const [loadingRoutes, setLoadingRoutes] = useState(false);
   const [routeError, setRouteError] = useState("");
+  const [hasSearched, setHasSearched] = useState(false);
 
   const [reports, setReports] = useState([]);
-  const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [publicSummary, setPublicSummary] = useState(null);
+  const [reportsLoading, setReportsLoading] = useState(true);
+  const [reportsError, setReportsError] = useState("");
+  const [reportCategoryFilter, setReportCategoryFilter] = useState("all");
+  const [reportSearch, setReportSearch] = useState("");
 
+  const [reportModalOpen, setReportModalOpen] = useState(false);
   const [pickLocationMode, setPickLocationMode] = useState(false);
   const [pickedLocation, setPickedLocation] = useState(null);
 
@@ -237,46 +326,15 @@ export default function App({ clerkEnabled = false }) {
   const [highlightedRouteIds, setHighlightedRouteIds] = useState([]);
   const [toast, setToast] = useState("");
 
-  // Option C mobile draggable bottom-sheet state (start collapsed so map shines)
-  const [sheetSnap, setSheetSnap] = useState("collapsed"); // "collapsed" | "half" | "expanded"
-  const [sheetDragY, setSheetDragY] = useState(0);
-  const dragStartRef = useRef(null);
-
-  const handleSheetPointerDown = (e) => {
-    dragStartRef.current = { y: e.clientY, moved: false };
-    e.currentTarget.setPointerCapture?.(e.pointerId);
-  };
-
-  const handleSheetPointerMove = (e) => {
-    if (!dragStartRef.current) return;
-    const delta = e.clientY - dragStartRef.current.y;
-    if (Math.abs(delta) > 6) dragStartRef.current.moved = true;
-    setSheetDragY(delta);
-  };
-
-  const handleSheetPointerUp = () => {
-    if (!dragStartRef.current) return;
-    const { moved } = dragStartRef.current;
-    const delta = sheetDragY;
-    dragStartRef.current = null;
-    setSheetDragY(0);
-
-    if (!moved) {
-      // Tap cycles snap state
-      setSheetSnap((prev) =>
-        prev === "collapsed" ? "half" : prev === "half" ? "expanded" : "collapsed"
-      );
-      return;
-    }
-    if (delta < -50) {
-      setSheetSnap((prev) => (prev === "collapsed" ? "half" : "expanded"));
-    } else if (delta > 50) {
-      setSheetSnap((prev) => (prev === "expanded" ? "half" : "collapsed"));
-    }
-  };
-
   const routeCacheRef = useRef(new Map());
+  const plannerSectionRef = useRef(null);
+  const howItWorksRef = useRef(null);
+  const pendingVerificationRef = useRef(null);
+  const routeRequestId = useRef(0);
+
   const isAdminRoute = pathname === "/admin" || pathname.startsWith("/admin/");
+  const isRoutesRoute = pathname === "/routes" || pathname.startsWith("/routes/");
+  const isReportsRoute = pathname === "/community" || pathname.startsWith("/community/");
 
   useEffect(() => {
     const onPopState = () => setPathname(window.location.pathname || "/");
@@ -284,17 +342,15 @@ export default function App({ clerkEnabled = false }) {
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
-  useEffect(() => { document.documentElement.setAttribute("data-theme", theme); }, [theme]);
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [theme]);
 
-  // Auto-detect day/night every 5 minutes unless the user manually toggled it
+  // Auto-detect day/night weighting every 5 minutes unless manually toggled
   useEffect(() => {
     const syncDayNight = () => {
-      const nightNow = isCurrentlyNight();
       if (!userOverrodeNightRef.current) {
-        setNightMode(nightNow);
-      }
-      if (!userOverrodeThemeRef.current) {
-        setTheme(nightNow ? "dark" : "light");
+        setNightMode(isCurrentlyNight());
       }
     };
     const timer = setInterval(syncDayNight, 5 * 60 * 1000);
@@ -303,16 +359,27 @@ export default function App({ clerkEnabled = false }) {
 
   const showToast = useCallback((msg) => {
     setToast(msg);
-    setTimeout(() => setToast((curr) => (curr === msg ? "" : curr)), 3600);
+    setTimeout(() => setToast((curr) => (curr === msg ? "" : curr)), 3800);
   }, []);
 
   const refreshReports = useCallback(async () => {
+    setReportsLoading(true);
+    setReportsError("");
     try {
-      const data = await fetchReports("all");
-      const list = data.reports || [];
+      const [repData, sumData] = await Promise.all([
+        fetchReports("all"),
+        fetchPublicSummary().catch(() => null),
+      ]);
+      const list = repData.reports || [];
       setReports(list);
+      if (sumData?.summary) setPublicSummary(sumData.summary);
       return list;
-    } catch { return []; }
+    } catch (err) {
+      setReportsError(err?.message || "Could not load verified community reports.");
+      return [];
+    } finally {
+      setReportsLoading(false);
+    }
   }, []);
 
   const recordRecentRoute = useCallback((orig, dest) => {
@@ -320,10 +387,17 @@ export default function App({ clerkEnabled = false }) {
     setRecentRoutes((prev) => {
       const origName = orig.name || "Origin";
       const destName = dest.name || "Destination";
-      const entry = { id: `${origName}-${destName}`, origin: { ...orig, name: origName }, destination: { ...dest, name: destName }, ts: Date.now() };
+      const entry = {
+        id: `${origName}-${destName}`,
+        origin: { ...orig, name: origName },
+        destination: { ...dest, name: destName },
+        ts: Date.now(),
+      };
       const filtered = prev.filter((item) => item.id !== entry.id);
-      const next = [entry, ...filtered].slice(0, 6);
-      try { localStorage.setItem("safeguard_recent_routes", JSON.stringify(next)); } catch {}
+      const next = [entry, ...filtered].slice(0, 5);
+      try {
+        localStorage.setItem("safeguard_recent_routes", JSON.stringify(next));
+      } catch {}
       return next;
     });
   }, []);
@@ -346,13 +420,22 @@ export default function App({ clerkEnabled = false }) {
     return out;
   };
 
-  const routeRequestId = useRef(0);
   const runRouteSearch = useCallback(
-    async ({ orig, dest, pref = rankingMode, night = nightMode, weights = customWeights, exactRoutes = null, bypassCache = false }) => {
+    async ({
+      orig,
+      dest,
+      pref = rankingMode,
+      night = nightMode,
+      weights = customWeights,
+      exactRoutes = null,
+      bypassCache = false,
+    }) => {
       if (!orig || !dest) return null;
-      const oLat = Number(orig.latitude), oLon = Number(orig.longitude);
-      const dLat = Number(dest.latitude), dLon = Number(dest.longitude);
-      if (!Number.isFinite(oLat) || !Number.isFinite(oLon) || !Number.isFinite(dLat) || !Number.isFinite(dLon)) return null;
+      const oLat = Number(orig.latitude);
+      const oLon = Number(orig.longitude);
+      const dLat = Number(dest.latitude);
+      const dLon = Number(dest.longitude);
+      if (![oLat, oLon, dLat, dLon].every(Number.isFinite)) return null;
 
       const wKey = weights ? JSON.stringify(weights) : "default";
       const cacheKey = `${oLat.toFixed(5)},${oLon.toFixed(5)}->${dLat.toFixed(5)},${dLon.toFixed(5)}|${pref}|${night}|${wKey}|${reports.length}`;
@@ -360,13 +443,17 @@ export default function App({ clerkEnabled = false }) {
         const cached = routeCacheRef.current.get(cacheKey);
         setRoutes(cached);
         setRouteError("");
-        if (cached.length > 0) setSelectedRouteId((p) => cached.some((r) => r.route_id === p) ? p : cached[0].route_id);
+        setHasSearched(true);
+        if (cached.length > 0) {
+          setSelectedRouteId((p) => (cached.some((r) => r.route_id === p) ? p : cached[0].route_id));
+        }
         return cached;
       }
 
       const id = ++routeRequestId.current;
       setLoadingRoutes(true);
       setRouteError("");
+      setHasSearched(true);
       try {
         const data = exactRoutes
           ? await compareExactRoutes({ routes: exactRoutes, preferredRanking: pref, nightMode: night, weights })
@@ -381,14 +468,13 @@ export default function App({ clerkEnabled = false }) {
         }
         setRoutes(nextRoutes);
         if (nextRoutes.length > 0) {
-          setSelectedRouteId((p) => nextRoutes.some((r) => r.route_id === p) ? p : nextRoutes[0].route_id);
-          setSheetSnap((prev) => (prev === "collapsed" ? "half" : prev));
+          setSelectedRouteId((p) => (nextRoutes.some((r) => r.route_id === p) ? p : nextRoutes[0].route_id));
         }
         return nextRoutes;
-      } catch {
+      } catch (err) {
         if (routeRequestId.current === id) {
           setRoutes([]);
-          setRouteError("Walking directions unavailable. Try another spot or retry.");
+          setRouteError(err?.message || "Walking directions are unavailable right now. Please try again.");
         }
         return null;
       } finally {
@@ -398,11 +484,14 @@ export default function App({ clerkEnabled = false }) {
     [rankingMode, nightMode, customWeights, reports.length, recordRecentRoute]
   );
 
-  // Fast parallel boot
+  // Load initial verified reports and presets in parallel
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const [, presetRes] = await Promise.all([refreshReports(), fetchPresets().catch(() => ({ presets: [] }))]);
+      const [, presetRes] = await Promise.all([
+        refreshReports(),
+        fetchPresets().catch(() => ({ presets: [] })),
+      ]);
       if (!mounted) return;
       const list = presetRes.presets || [];
       setPresets(list);
@@ -412,11 +501,19 @@ export default function App({ clerkEnabled = false }) {
         setDestination((curr) => curr || first.destination);
       }
     })();
-    return () => { mounted = false; };
+    return () => {
+      mounted = false;
+    };
   }, [refreshReports]);
 
-  // Real-time Server-Sent Events subscription for live safety updates
-  const activeRouteDepsRef = useRef({ origin: null, destination: null, rankingMode: "safest", nightMode: true, runRouteSearch: null });
+  // Live SSE updates for verified community reports & Overpass refreshes
+  const activeRouteDepsRef = useRef({
+    origin: null,
+    destination: null,
+    rankingMode: "safest",
+    nightMode: true,
+    runRouteSearch: null,
+  });
   activeRouteDepsRef.current = { origin, destination, rankingMode, nightMode, runRouteSearch };
 
   useEffect(() => {
@@ -425,7 +522,9 @@ export default function App({ clerkEnabled = false }) {
 
     const handleLiveUpdate = (e) => {
       let payload = {};
-      try { payload = JSON.parse(e.data || "{}"); } catch {}
+      try {
+        payload = JSON.parse(e.data || "{}");
+      } catch {}
       routeCacheRef.current.clear();
       refreshReports();
       if (payload.summary) {
@@ -434,7 +533,8 @@ export default function App({ clerkEnabled = false }) {
           isNewlyVerified: Boolean(payload.is_newly_verified ?? true),
         });
       }
-      const { origin: o, destination: d, rankingMode: pref, nightMode: night, runRouteSearch: search } = activeRouteDepsRef.current;
+      const { origin: o, destination: d, rankingMode: pref, nightMode: night, runRouteSearch: search } =
+        activeRouteDepsRef.current;
       if (o && d && search) {
         search({ orig: o, dest: d, pref, night, bypassCache: true });
       }
@@ -452,33 +552,38 @@ export default function App({ clerkEnabled = false }) {
   const handleLocationDetected = useCallback((coords) => {
     setLiveGps(coords);
     if (!userEditedOriginRef.current) {
-      setOrigin({ id: "live_gps", name: "Your location", area: "Live GPS", latitude: coords.latitude, longitude: coords.longitude, isLiveGps: true });
+      setOrigin({
+        id: "live_gps",
+        name: "Your location",
+        area: "Live GPS",
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+        isLiveGps: true,
+      });
     }
   }, []);
 
-  const handleRecenterOrigin = useCallback((coords) => {
-    const gpsOrigin = { id: "live_gps", name: "Your location", area: "Live GPS", latitude: coords.latitude, longitude: coords.longitude, isLiveGps: true };
-    setLiveGps(coords);
-    if (directionsOpen && destination) {
-      userEditedOriginRef.current = false;
-      setOrigin(gpsOrigin);
-      runRouteSearch({ orig: gpsOrigin, dest: destination });
-    }
-  }, [directionsOpen, destination, runRouteSearch]);
+  const handleRecenterOrigin = useCallback(
+    (coords) => {
+      const gpsOrigin = {
+        id: "live_gps",
+        name: "Your location",
+        area: "Live GPS",
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+        isLiveGps: true,
+      };
+      setLiveGps(coords);
+      if (destination) {
+        userEditedOriginRef.current = false;
+        setOrigin(gpsOrigin);
+        runRouteSearch({ orig: gpsOrigin, dest: destination });
+      }
+    },
+    [destination, runRouteSearch]
+  );
 
-  const handleSelectPreset = (preset) => {
-    userEditedOriginRef.current = true;
-    setActivePresetId(preset.id);
-    setOrigin(preset.origin);
-    setDestination(preset.destination);
-    setDirectionsOpen(true);
-    setRailPanel(null);
-    setVerificationBanner(null);
-    setHighlightedRouteIds([]);
-    runRouteSearch({ orig: preset.origin, dest: preset.destination });
-  };
-
-  function invalidatePlace(setPlace, isOrigin = false) {
+  const invalidatePlace = (setPlace, isOrigin = false) => {
     ++routeRequestId.current;
     if (isOrigin) userEditedOriginRef.current = true;
     setPlace(null);
@@ -486,61 +591,95 @@ export default function App({ clerkEnabled = false }) {
     setRoutes([]);
     setRouteError("");
     setLoadingRoutes(false);
-  }
+    setHasSearched(false);
+  };
+
+  const handleSelectPreset = (preset) => {
+    userEditedOriginRef.current = true;
+    setActivePresetId(preset.id);
+    setOrigin(preset.origin);
+    setDestination(preset.destination);
+    setVerificationBanner(null);
+    setHighlightedRouteIds([]);
+    runRouteSearch({ orig: preset.origin, dest: preset.destination });
+  };
 
   const handleOriginSelect = (place) => {
     userEditedOriginRef.current = !place.isLiveGps;
     setActivePresetId(null);
     setOrigin(place);
-    if (destination) runRouteSearch({ orig: place, dest: destination });
   };
 
   const handleDestinationSelect = (place) => {
     setActivePresetId(null);
     setDestination(place);
-    setDirectionsOpen(true);
-    const activeOrig = origin || (liveGps ? { id: "live_gps", name: "Your location", latitude: liveGps.latitude, longitude: liveGps.longitude, isLiveGps: true } : null);
-    if (activeOrig) {
-      if (!origin) setOrigin(activeOrig);
-      runRouteSearch({ orig: activeOrig, dest: place });
-    }
   };
 
   const handleSwapEndpoints = () => {
     if (!origin && !destination) return;
     userEditedOriginRef.current = true;
-    const prevOrig = origin, prevDest = destination;
+    const prevOrig = origin;
+    const prevDest = destination;
     setOrigin(prevDest);
     setDestination(prevOrig);
-    if (prevOrig && prevDest) runRouteSearch({ orig: prevDest, dest: prevOrig });
+    if (prevOrig && prevDest && hasSearched) {
+      runRouteSearch({ orig: prevDest, dest: prevOrig });
+    }
   };
 
   const handleRankingToggle = (mode) => {
     setRankingMode(mode);
-    if (origin && destination) runRouteSearch({ orig: origin, dest: destination, pref: mode, night: nightMode });
+    if (origin && destination && hasSearched) {
+      runRouteSearch({ orig: origin, dest: destination, pref: mode, night: nightMode });
+    }
   };
 
   const handleNightToggle = () => {
     userOverrodeNightRef.current = true;
     const next = !nightMode;
     setNightMode(next);
-    if (origin && destination) runRouteSearch({ orig: origin, dest: destination, pref: rankingMode, night: next });
+    if (origin && destination && hasSearched) {
+      runRouteSearch({ orig: origin, dest: destination, pref: rankingMode, night: next });
+    }
   };
 
   const handleShareWalk = async (route) => {
     const obs = route.street_observation || {};
     const label = obs.label || route.route_id;
-    const message = `Walking ${label} (${obs.duration_text}) from ${origin?.name || "Start"} to ${destination?.name || "Destination"} — ${obs.observation || "Route checked on SafeGuard"}.`;
+    const message = `Walking ${label} (${Math.round(route.duration_minutes || 0)} min) from ${origin?.name || "Start"} to ${destination?.name || "Destination"} — ${obs.observation || "Checked on Safora"}.`;
     if (navigator.share) {
-      try { await navigator.share({ title: "My SafeGuard Walk", text: message }); return; } catch {}
+      try {
+        await navigator.share({ title: "My Safora Walk", text: message });
+        return;
+      } catch {}
     }
-    try { await navigator.clipboard.writeText(message); showToast("Walk summary copied — paste to share."); }
-    catch { showToast(message); }
+    try {
+      await navigator.clipboard.writeText(message);
+      showToast("Walk summary copied to clipboard.");
+    } catch {
+      showToast("Could not copy automatically. Please share the route manually.");
+    }
+  };
+
+  const openReportModal = () => {
+    if (!pickedLocation && (liveGps || origin)) {
+      const src = liveGps || origin;
+      setPickedLocation({ latitude: src.latitude, longitude: src.longitude });
+    }
+    setReportModalOpen(true);
   };
 
   const handleRequestMapPick = ({ pickFromMap, useCoords }) => {
-    if (useCoords) { setPickedLocation(useCoords); showToast("Current spot pinned."); return; }
-    if (pickFromMap) { setReportModalOpen(false); setPickLocationMode(true); }
+    if (useCoords) {
+      setPickedLocation(useCoords);
+      showToast("Current spot pinned.");
+      return;
+    }
+    if (pickFromMap) {
+      setReportModalOpen(false);
+      if (isReportsRoute) navigateTo("/routes");
+      setPickLocationMode(true);
+    }
   };
 
   const handleMapPick = (coords) => {
@@ -550,338 +689,287 @@ export default function App({ clerkEnabled = false }) {
   };
 
   const handleSubmitReport = async (payload) => {
-    await submitReport(payload);
+    const res = await submitReport(payload);
     routeCacheRef.current.clear();
     await refreshReports();
-    showToast("Thank you! Your report was submitted for moderator review.");
+    return res;
   };
 
-  const pendingVerificationRef = useRef(null);
+  const handleVoteReport = async (reportId, voteType) => {
+    const res = await voteOnReport(reportId, voteType);
+    routeCacheRef.current.clear();
+    await refreshReports();
+    return res.report;
+  };
 
-  const navigateTo = useCallback(async (targetPath) => {
-    if (window.location.pathname !== targetPath) window.history.pushState({}, "", targetPath);
-    setPathname(targetPath);
-    if (targetPath === "/") {
-      routeCacheRef.current.clear();
-      await refreshReports();
-      let pendingEvent = pendingVerificationRef.current;
-      if (!pendingEvent) {
-        try { const raw = sessionStorage.getItem("safeguard_last_verification_event"); if (raw) pendingEvent = JSON.parse(raw); } catch {}
+  const navigateTo = useCallback(
+    async (targetPath) => {
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState({}, "", targetPath);
       }
-      if (pendingEvent) {
-        pendingVerificationRef.current = null;
-        sessionStorage.removeItem("safeguard_last_verification_event");
-        const prevRoutesSnapshot = [...routes];
-        const exactCurrent = prevRoutesSnapshot.map((r) => ({ route_id: r.route_id, distance_km: r.distance_km, duration_minutes: r.duration_minutes, coordinates: r.coordinates }));
-        const refreshed = origin && destination
-          ? await runRouteSearch({ orig: origin, dest: destination, pref: rankingMode, night: nightMode, exactRoutes: exactCurrent.length > 0 ? exactCurrent : null, bypassCache: true })
-          : null;
-        if (refreshed && prevRoutesSnapshot.length > 0) {
-          const changedIds = refreshed
-            .filter((nextR) => { const oldR = prevRoutesSnapshot.find((o) => o.route_id === nextR.route_id); return !oldR || oldR.safety_score !== nextR.safety_score || oldR.street_observation?.observation !== nextR.street_observation?.observation; })
-            .map((r) => r.route_id);
-          setHighlightedRouteIds(changedIds);
+      setPathname(targetPath);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+
+      if (targetPath === "/" || targetPath === "/routes") {
+        routeCacheRef.current.clear();
+        await refreshReports();
+        let pendingEvent = pendingVerificationRef.current;
+        if (!pendingEvent) {
+          try {
+            const raw = sessionStorage.getItem("safeguard_last_verification_event");
+            if (raw) pendingEvent = JSON.parse(raw);
+          } catch {}
         }
-        if (pendingEvent.summary) setVerificationBanner({ summary: pendingEvent.summary, isNewlyVerified: Boolean(pendingEvent.is_newly_verified) });
+        if (pendingEvent) {
+          pendingVerificationRef.current = null;
+          sessionStorage.removeItem("safeguard_last_verification_event");
+          const prevRoutesSnapshot = [...routes];
+          const exactCurrent = prevRoutesSnapshot.map((r) => ({
+            route_id: r.route_id,
+            distance_km: r.distance_km,
+            duration_minutes: r.duration_minutes,
+            coordinates: r.coordinates,
+          }));
+          const refreshed =
+            origin && destination && hasSearched
+              ? await runRouteSearch({
+                  orig: origin,
+                  dest: destination,
+                  pref: rankingMode,
+                  night: nightMode,
+                  exactRoutes: exactCurrent.length > 0 ? exactCurrent : null,
+                  bypassCache: true,
+                })
+              : null;
+          if (refreshed && prevRoutesSnapshot.length > 0) {
+            const changedIds = refreshed
+              .filter((nextR) => {
+                const oldR = prevRoutesSnapshot.find((o) => o.route_id === nextR.route_id);
+                return (
+                  !oldR ||
+                  oldR.safety_score !== nextR.safety_score ||
+                  oldR.street_observation?.observation !== nextR.street_observation?.observation
+                );
+              })
+              .map((r) => r.route_id);
+            setHighlightedRouteIds(changedIds);
+          }
+          if (pendingEvent.summary) {
+            setVerificationBanner({
+              summary: pendingEvent.summary,
+              isNewlyVerified: Boolean(pendingEvent.is_newly_verified),
+            });
+          }
+        }
       }
+    },
+    [refreshReports, routes, origin, destination, hasSearched, rankingMode, nightMode, runRouteSearch]
+  );
+
+  const scrollToHowItWorks = () => {
+    if (pathname !== "/") {
+      navigateTo("/");
+      setTimeout(() => {
+        howItWorksRef.current?.scrollIntoView({ behavior: "smooth" });
+      }, 120);
+      return;
     }
-  }, [refreshReports, routes, origin, destination, rankingMode, nightMode, runRouteSearch]);
+    howItWorksRef.current?.scrollIntoView({ behavior: "smooth" });
+  };
 
-  if (isAdminRoute) {
-    return (
-      <Suspense fallback={<div style={{ padding: 24, textAlign: "center" }}>Loading Moderator Portal...</div>}>
-        <AdminPortal
-          theme={theme}
-          onToggleTheme={handleToggleTheme}
-          onNavigateHome={() => navigateTo("/")}
-          onVerificationEvent={(evt) => { pendingVerificationRef.current = evt; }}
-        />
-      </Suspense>
-    );
-  }
+  const scrollToPlanner = () => {
+    plannerSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    setTimeout(() => document.getElementById("route-dest-input")?.focus(), 250);
+  };
 
-  return (
-    <div className="app-shell">
-      <RouteMap
-        routes={routes}
-        selectedRouteId={selectedRouteId}
-        onSelectRoute={setSelectedRouteId}
-        reports={reports}
-        origin={origin}
-        destination={destination}
-        theme={theme}
-        pickLocationMode={pickLocationMode}
-        pickedLocation={pickedLocation}
-        onPickLocation={handleMapPick}
-        onLocationDetected={handleLocationDetected}
-        onRecenterOrigin={handleRecenterOrigin}
-      />
+  const filteredPublicReports = useMemo(() => {
+    const q = reportSearch.trim().toLowerCase();
+    return reports.filter((r) => {
+      if (reportCategoryFilter !== "all" && r.category !== reportCategoryFilter) return false;
+      if (q) {
+        const hay = `${r.description} ${r.category_label || ""} ${r.report_id}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [reports, reportCategoryFilter, reportSearch]);
 
-      {/* ── Left Navigation Rail ── */}
-      <aside className="gmaps-rail" aria-label="Primary navigation">
-        <button
-          type="button"
-          className="rail-btn"
-          title={directionsOpen ? "Collapse directions" : "Open directions"}
-          aria-label={directionsOpen ? "Collapse directions" : "Open directions"}
-          onClick={() => setDirectionsOpen((v) => !v)}
-        >
-          <Menu size={20} />
-        </button>
+  const handleSearchSubmit = (e) => {
+    e.preventDefault();
+    if (!origin || !destination) {
+      setRouteError("Please select both a starting location and a destination.");
+      return;
+    }
+    runRouteSearch({ orig: origin, dest: destination });
+  };
 
-        <div className="rail-logo" title="Safora · SafeGuard">
-          <img src={logo} alt="Safora" />
-        </div>
-
-        <button
-          type="button"
-          className={`rail-item ${railPanel === "saved" ? "active" : ""}`}
-          onClick={() => setRailPanel((p) => (p === "saved" ? null : "saved"))}
-        >
-          <Bookmark size={18} />
-          <span>Saved</span>
-        </button>
-
-        <button
-          type="button"
-          className={`rail-item ${railPanel === "recents" ? "active" : ""}`}
-          onClick={() => setRailPanel((p) => (p === "recents" ? null : "recents"))}
-        >
-          <History size={18} />
-          <span>Recents</span>
-        </button>
-
-        <button
-          type="button"
-          className="rail-item"
-          onClick={() => {
-            if (!pickedLocation && (liveGps || origin)) {
-              const src = liveGps || origin;
-              setPickedLocation({ latitude: src.latitude, longitude: src.longitude });
-            }
-            setReportModalOpen(true);
-          }}
-        >
-          <Plus size={18} />
-          <span>Report</span>
-        </button>
-
-        <div className="rail-spacer" />
-
-        <button
-          type="button"
-          className="rail-item"
-          onClick={() => navigateTo("/admin")}
-          title="Open Moderator Portal"
-        >
-          <Shield size={18} />
-          <span>Admin</span>
-        </button>
-      </aside>
-
-      {/* ── Top-Right Floating Controls ── */}
-      <div className="gmaps-top-actions">
-        <button
-          type="button"
-          className={`pill-btn ${nightMode ? "active" : ""}`}
-          onClick={handleNightToggle}
-          title="Prioritize street lighting and nearby help centers"
-        >
-          <Moon size={14} aria-hidden="true" />
-          {nightMode ? "Night Priority" : "Day Weights"}
-        </button>
-
-        <button
-          type="button"
-          className="pill-btn primary desktop-only-pill"
-          onClick={() => {
-            if (!pickedLocation && (liveGps || origin)) {
-              const src = liveGps || origin;
-              setPickedLocation({ latitude: src.latitude, longitude: src.longitude });
-            }
-            setReportModalOpen(true);
-          }}
-        >
-          <Plus size={15} aria-hidden="true" />
-          Report Spot
-        </button>
-
-        <AuthButton clerkEnabled={clerkEnabled} />
-
-        <button
-          type="button"
-          className={`theme-toggle-btn ${theme}`}
-          onClick={handleToggleTheme}
-          aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-          title={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
-        >
-          {theme === "dark" ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}
-        </button>
-      </div>
-
-      {/* Pick-on-map helper banner */}
-      {pickLocationMode && (
-        <div className="toast-bar" style={{ top: 72, bottom: "auto", right: 16, display: "flex", alignItems: "center", gap: 10 }}>
-          <MapPin size={16} style={{ color: "var(--coral)" }} />
-          <span>Tap anywhere on the map to pin the spot</span>
-          <button
-            type="button"
-            className="icon-btn"
-            style={{ width: 28, height: 28 }}
-            aria-label="Cancel map pick"
-            onClick={() => { setPickLocationMode(false); setReportModalOpen(true); }}
-          >
-            <X size={14} />
-          </button>
-        </div>
-      )}
-
-      {/* ── Companion Panel (Desktop: Option A/B Rail Card · Mobile: Option C Draggable Bottom Sheet) ── */}
-      <main
-        className={`companion-panel sheet-snap-${sheetSnap}`}
-        style={
-          sheetDragY
-            ? { transform: `translateY(${Math.max(-180, Math.min(240, sheetDragY))}px)`, transition: "none" }
-            : undefined
-        }
-      >
-        <div
-          className="sheet-handle-bar"
-          role="button"
-          tabIndex={0}
-          aria-label="Drag or tap to resize route panel"
-          aria-expanded={sheetSnap === "expanded"}
-          onPointerDown={handleSheetPointerDown}
-          onPointerMove={handleSheetPointerMove}
-          onPointerUp={handleSheetPointerUp}
-          onPointerCancel={handleSheetPointerUp}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              setSheetSnap((prev) => (prev === "collapsed" ? "half" : prev === "half" ? "expanded" : "collapsed"));
-            }
-          }}
-        >
-          <span className="sheet-grabber" aria-hidden="true" />
-        </div>
-
-        {/* Option C Mobile Quick Route Pills (visible <= 760px when routes exist) */}
-        {routes.length > 0 && (
-          <div className="mobile-route-pills" role="tablist" aria-label="Quick route selector">
-            {routes.map((r, idx) => {
-              const meta = getSafetyColorMeta(r.safety_score, r.data_coverage, theme);
-              const tag = (r.tags || []).includes("safest")
-                ? "Safest"
-                : (r.tags || []).includes("fastest")
-                  ? "Fastest"
-                  : (r.tags || []).includes("balanced")
-                    ? "Balanced"
-                    : `Alt ${idx + 1}`;
-              const mins = r.street_observation?.duration_text || `${Math.round(r.duration_minutes)}m`;
-              return (
-                <button
-                  key={r.route_id}
-                  type="button"
-                  role="tab"
-                  aria-selected={r.route_id === selectedRouteId}
-                  className={`mobile-route-pill ${r.route_id === selectedRouteId ? "active" : ""}`}
-                  style={{ borderColor: r.route_id === selectedRouteId ? meta.color : undefined }}
-                  onClick={() => {
-                    setSelectedRouteId(r.route_id);
-                    if (sheetSnap === "collapsed") setSheetSnap("half");
-                  }}
-                >
-                  <span className="pill-score-dot" style={{ backgroundColor: meta.color }} />
-                  <span className="pill-tag">{tag}</span>
-                  <span className="pill-score" style={{ color: meta.color }}>{Math.round(r.safety_score)}</span>
-                  <span className="pill-time">{mins}</span>
-                </button>
-              );
-            })}
+  // Shared Search + Map + Route Results Workspace
+  const renderPlannerWorkspace = (compactMode = false) => (
+    <section
+      ref={plannerSectionRef}
+      className={`planner-workspace ${compactMode ? "planner-workspace-full" : ""}`}
+      aria-label="Route search and interactive safety map"
+    >
+      <div className="planner-sidebar">
+        <form className="surface-card planner-card" onSubmit={handleSearchSubmit}>
+          <div className="planner-card-head">
+            <h2 className="section-title-sm">Compare walking routes</h2>
+            <button
+              type="button"
+              className={`mode-chip ${nightMode ? "active" : ""}`}
+              onClick={handleNightToggle}
+              title="Adjust weights toward street lighting and emergency access"
+            >
+              <Moon size={13} aria-hidden="true" />
+              <span>{nightMode ? "Night weights" : "Day weights"}</span>
+            </button>
           </div>
-        )}
-        {!directionsOpen ? (
-          <div className="gmaps-search-pill">
-            <div className="gmaps-search-input-wrap">
+
+          <div className="route-inputs-grid">
+            <div className="route-inputs-col">
               <PlaceAutocomplete
-                label="Search Safora Maps"
-                icon={<Search size={17} style={{ color: "var(--muted)", flexShrink: 0 }} aria-hidden="true" />}
+                id="route-origin-input"
+                label="Starting location"
+                placeholder={liveGps ? "Your location" : "Search starting point..."}
+                icon={<Crosshair size={15} />}
+                value={origin}
+                liveGps={liveGps}
+                allowUseMyLocation
+                onEdit={() => invalidatePlace(setOrigin, true)}
+                onSelectPlace={handleOriginSelect}
+              />
+              <PlaceAutocomplete
+                id="route-dest-input"
+                label="Destination"
+                placeholder="Where are you heading?"
+                icon={<MapPin size={15} />}
                 value={destination}
                 onEdit={() => invalidatePlace(setDestination)}
                 onSelectPlace={handleDestinationSelect}
               />
             </div>
-            <button
-              type="button"
-              className="gmaps-directions-btn"
-              title="Directions"
-              aria-label="Open directions from your location"
-              onClick={() => {
-                setDirectionsOpen(true);
-                setSheetSnap((prev) => (prev === "collapsed" ? "half" : prev));
-              }}
+            <Button
+              variant="secondary"
+              size="icon"
+              className="swap-endpoints-btn"
+              title="Swap starting location and destination"
+              aria-label="Swap starting location and destination"
+              onClick={handleSwapEndpoints}
             >
-              <Navigation size={16} />
-            </button>
+              <ArrowUpDown size={15} />
+            </Button>
           </div>
-        ) : (
-          <section className="glass-card planner-card" aria-label="Directions and safety routing">
-            <div className="directions-header">
-              <div className="directions-title">
-                <Navigation size={15} style={{ color: "var(--gblue)" }} />
-                <span>Walking Directions</span>
-                {liveGps && (
-                  <span className="gps-badge">
-                    <span className="gps-dot-inline" /> GPS active
-                  </span>
-                )}
-              </div>
+
+          <div className="planner-controls-row">
+            <div className="segmented" role="group" aria-label="Route ranking priority">
               <button
                 type="button"
-                className="icon-btn"
-                style={{ width: 30, height: 30 }}
-                aria-label="Close directions panel"
-                onClick={() => {
-                  setDirectionsOpen(false);
-                  if (routes.length === 0) setSheetSnap("collapsed");
-                }}
+                className={rankingMode === "safest" ? "active" : ""}
+                aria-pressed={rankingMode === "safest"}
+                onClick={() => handleRankingToggle("safest")}
               >
-                <X size={15} />
+                Safer first
+              </button>
+              <button
+                type="button"
+                className={rankingMode === "fastest" ? "active" : ""}
+                aria-pressed={rankingMode === "fastest"}
+                onClick={() => handleRankingToggle("fastest")}
+              >
+                Fastest first
               </button>
             </div>
 
-            <div className="directions-inputs-row">
-              <div className="place-inputs" style={{ flex: 1 }}>
-                <PlaceAutocomplete
-                  label={liveGps ? "Your location" : "Choose starting point..."}
-                  icon={<Crosshair size={15} style={{ color: "var(--gblue)", flexShrink: 0 }} aria-hidden="true" />}
-                  value={origin}
-                  liveGps={liveGps}
-                  allowUseMyLocation
-                  onEdit={() => invalidatePlace(setOrigin, true)}
-                  onSelectPlace={handleOriginSelect}
-                />
-                <PlaceAutocomplete
-                  label="Choose destination..."
-                  icon={<MapPin size={15} style={{ color: "var(--coral)", flexShrink: 0 }} aria-hidden="true" />}
-                  value={destination}
-                  onEdit={() => invalidatePlace(setDestination)}
-                  onSelectPlace={handleDestinationSelect}
-                />
-              </div>
-              <button
-                type="button"
-                className="swap-btn"
-                title="Swap starting point and destination"
-                aria-label="Swap starting point and destination"
-                onClick={handleSwapEndpoints}
-              >
-                <ArrowUpDown size={15} />
-              </button>
-            </div>
+            <Button
+              variant={weightsOpen || customWeights ? "secondary" : "ghost"}
+              size="sm"
+              onClick={() => setWeightsOpen((v) => !v)}
+              aria-expanded={weightsOpen}
+            >
+              <SlidersHorizontal size={13} aria-hidden="true" />
+              Weights
+            </Button>
+          </div>
 
-            {presets.length > 0 && (
-              <div className="preset-row scroll-pane" aria-label="Quick campus and transit walks">
+          {weightsOpen && (
+            <div className="weights-panel">
+              <div className="weights-head">
+                <strong>Customize factor weights</strong>
+                <div className="weights-actions">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setCustomWeights(null);
+                      setWeightDraft(
+                        nightMode
+                          ? { lighting: 35, crime: 20, emergency_access: 20, infrastructure: 10, community: 15 }
+                          : { lighting: 25, crime: 25, emergency_access: 15, infrastructure: 15, community: 20 }
+                      );
+                      if (origin && destination && hasSearched) {
+                        runRouteSearch({ orig: origin, dest: destination, weights: null });
+                      }
+                    }}
+                  >
+                    Reset
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      const normalized = normalizeWeightDraft(weightDraft);
+                      setCustomWeights(normalized);
+                      if (origin && destination) {
+                        runRouteSearch({ orig: origin, dest: destination, weights: normalized });
+                      }
+                    }}
+                  >
+                    Apply
+                  </Button>
+                </div>
+              </div>
+              {[
+                ["lighting", "Street lighting"],
+                ["crime", "Historical crime"],
+                ["emergency_access", "Emergency access"],
+                ["infrastructure", "Walkway quality"],
+                ["community", "Verified reports"],
+              ].map(([key, label]) => {
+                const total = Object.values(weightDraft).reduce((a, b) => a + Number(b || 0), 0) || 1;
+                const pct = Math.round((Number(weightDraft[key]) / total) * 100);
+                return (
+                  <label key={key} className="weight-row">
+                    <span>{label}</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={weightDraft[key]}
+                      onChange={(e) =>
+                        setWeightDraft((prev) => ({ ...prev, [key]: Number(e.target.value) }))
+                      }
+                    />
+                    <span className="tabular weight-pct">{pct}%</span>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+
+          <Button
+            type="submit"
+            variant="primary"
+            className="full-width"
+            disabled={!origin || !destination || loadingRoutes}
+          >
+            {loadingRoutes ? "Comparing routes..." : "Compare routes"}
+            {!loadingRoutes && <ArrowRight size={15} aria-hidden="true" />}
+          </Button>
+
+          {presets.length > 0 && (
+            <div className="preset-block">
+              <span className="preset-label">Example walks</span>
+              <div className="preset-row scroll-pane">
                 {presets.map((p) => (
                   <button
                     key={p.id}
@@ -893,240 +981,407 @@ export default function App({ clerkEnabled = false }) {
                   </button>
                 ))}
               </div>
-            )}
-
-            <div className="planner-controls">
-              <div className="segmented" role="group" aria-label="Route preference">
-                <button type="button" className={rankingMode === "safest" ? "active" : ""} onClick={() => handleRankingToggle("safest")}>
-                  Safer for Night
-                </button>
-                <button type="button" className={rankingMode === "fastest" ? "active" : ""} onClick={() => handleRankingToggle("fastest")}>
-                  Fastest
-                </button>
-              </div>
-              <button
-                type="button"
-                className={`pill-btn ${weightsOpen || customWeights ? "active" : ""}`}
-                onClick={() => setWeightsOpen((v) => !v)}
-                title="Adjust safety factor weights"
-              >
-                <SlidersHorizontal size={13} aria-hidden="true" />
-                Weights
-              </button>
-              <button
-                type="button"
-                className="pill-btn primary"
-                disabled={!origin || !destination || loadingRoutes}
-                onClick={() => runRouteSearch({ orig: origin, dest: destination })}
-              >
-                {loadingRoutes ? "Routing..." : "Go"}
-              </button>
             </div>
+          )}
 
-            {weightsOpen && (
-              <div
-                style={{
-                  marginTop: 10,
-                  padding: "10px 12px",
-                  borderRadius: 12,
-                  background: "var(--surface)",
-                  border: "1px solid var(--border)",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 6,
+          {recentRoutes.length > 0 && (
+            <div className="preset-block">
+              <span className="preset-label">Recent searches</span>
+              <div className="preset-row scroll-pane">
+                {recentRoutes.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="preset-chip"
+                    onClick={() => {
+                      userEditedOriginRef.current = !item.origin.isLiveGps;
+                      setOrigin(item.origin);
+                      setDestination(item.destination);
+                      runRouteSearch({ orig: item.origin, dest: item.destination });
+                    }}
+                  >
+                    {item.origin.name} → {item.destination.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </form>
+
+        {/* Results Stack */}
+        <div className="results-stack">
+          {verificationBanner && (
+            <div className="alert-banner success" role="status">
+              <div className="alert-banner-grow">
+                <strong>{verificationBanner.summary}</strong>
+                <div className="hint">Route scores updated automatically. Reporter identity stays private.</div>
+              </div>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Dismiss update notice"
+                onClick={() => {
+                  setVerificationBanner(null);
+                  setHighlightedRouteIds([]);
                 }}
               >
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "0.76rem", fontWeight: 700 }}>
-                  <span>Safety Factor Weights</span>
-                  <div style={{ display: "flex", gap: 6 }}>
-                    <button
-                      type="button"
-                      className="input-clear-btn"
-                      style={{ fontSize: "0.72rem", padding: "2px 6px", width: "auto" }}
-                      onClick={() => {
-                        setCustomWeights(null);
-                        setWeightDraft(
-                          nightMode
-                            ? { lighting: 35, crime: 20, emergency_access: 20, infrastructure: 10, community: 15 }
-                            : { lighting: 25, crime: 25, emergency_access: 15, infrastructure: 15, community: 20 }
-                        );
-                        if (origin && destination) runRouteSearch({ orig: origin, dest: destination, weights: null });
-                      }}
-                    >
-                      Reset
-                    </button>
-                    <button
-                      type="button"
-                      className="pill-btn primary"
-                      style={{ fontSize: "0.72rem", padding: "3px 10px" }}
-                      onClick={() => {
-                        const normalized = normalizeWeightDraft(weightDraft);
-                        setCustomWeights(normalized);
-                        if (origin && destination) runRouteSearch({ orig: origin, dest: destination, weights: normalized });
-                      }}
-                    >
-                      Apply
-                    </button>
-                  </div>
+                <X size={15} />
+              </Button>
+            </div>
+          )}
+
+          {loadingRoutes && (
+            <div className="skeleton-stack" aria-label="Calculating walking routes">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="route-skeleton-card">
+                  <div className="skeleton-line short" />
+                  <div className="skeleton-line full" />
+                  <div className="skeleton-line med" />
                 </div>
-                {[
-                  ["lighting", "Streetlights"],
-                  ["crime", "Area history"],
-                  ["emergency_access", "Help nearby"],
-                  ["infrastructure", "Walkways"],
-                  ["community", "Verified reports"],
-                ].map(([key, label]) => {
-                  const total = Object.values(weightDraft).reduce((a, b) => a + Number(b || 0), 0) || 1;
-                  const pct = Math.round((Number(weightDraft[key]) / total) * 100);
-                  return (
-                    <label key={key} style={{ display: "grid", gridTemplateColumns: "110px 1fr 38px", alignItems: "center", gap: 8, fontSize: "0.74rem" }}>
-                      <span>{label}</span>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        value={weightDraft[key]}
-                        onChange={(e) => setWeightDraft((prev) => ({ ...prev, [key]: Number(e.target.value) }))}
-                      />
-                      <span style={{ textAlign: "right", color: "var(--muted)" }}>{pct}%</span>
-                    </label>
-                  );
-                })}
+              ))}
+            </div>
+          )}
+
+          {!loadingRoutes && routeError && (
+            <div className="surface-card">
+              <ErrorState
+                title="Could not compare routes"
+                message={routeError}
+                onRetry={
+                  origin && destination ? () => runRouteSearch({ orig: origin, dest: destination }) : undefined
+                }
+              />
+            </div>
+          )}
+
+          {!loadingRoutes && !routeError && routes.length === 0 && (
+            <div className="surface-card">
+              <EmptyState
+                icon={Compass}
+                title={hasSearched ? "No routes returned" : "Ready when you are"}
+                description={
+                  hasSearched
+                    ? "Try selecting a different starting point or destination."
+                    : "Choose a starting location and destination, or tap an example walk above to compare walking options with contextual safety estimates."
+                }
+              />
+            </div>
+          )}
+
+          {!loadingRoutes && routes.length > 0 && (
+            <>
+              <div className="results-header">
+                <h3 className="results-count">
+                  {routes.length} route option{routes.length > 1 ? "s" : ""} found
+                </h3>
+                {routeConfidence?.label && (
+                  <span className="hint">{routeConfidence.label}</span>
+                )}
+              </div>
+
+              {routes.map((route) => (
+                <RouteCard
+                  key={route.route_id}
+                  route={route}
+                  alternatives={routes}
+                  isSelected={route.route_id === selectedRouteId}
+                  isHighlighted={highlightedRouteIds.includes(route.route_id)}
+                  confidence={routeConfidence}
+                  theme={theme}
+                  onSelect={setSelectedRouteId}
+                  onShare={handleShareWalk}
+                />
+              ))}
+            </>
+          )}
+        </div>
+      </div>
+
+      <div className="planner-map-col">
+        {pickLocationMode && (
+          <div className="alert-banner warning map-pick-banner" role="status">
+            <MapPin size={16} aria-hidden="true" />
+            <span className="alert-banner-grow">Tap anywhere on the map to pin the issue location.</span>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setPickLocationMode(false);
+                setReportModalOpen(true);
+              }}
+            >
+              Cancel
+            </Button>
+          </div>
+        )}
+        <div className="surface-card map-card-shell">
+          <RouteMap
+            routes={routes}
+            selectedRouteId={selectedRouteId}
+            onSelectRoute={setSelectedRouteId}
+            reports={reports}
+            origin={origin}
+            destination={destination}
+            theme={theme}
+            pickLocationMode={pickLocationMode}
+            pickedLocation={pickedLocation}
+            onPickLocation={handleMapPick}
+            onLocationDetected={handleLocationDetected}
+            onRecenterOrigin={handleRecenterOrigin}
+          />
+        </div>
+      </div>
+    </section>
+  );
+
+  return (
+    <div className="site-shell">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
+
+      <AppHeader
+        pathname={pathname}
+        onNavigate={navigateTo}
+        onScrollToHowItWorks={scrollToHowItWorks}
+        onOpenReport={openReportModal}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
+        clerkEnabled={clerkEnabled}
+      />
+
+      <main id="main-content" className="site-main">
+        {isAdminRoute ? (
+          <Suspense
+            fallback={
+              <div className="page-container">
+                <LoadingState label="Loading Admin Portal..." />
+              </div>
+            }
+          >
+            <AdminPortal
+              theme={theme}
+              onNavigateHome={() => navigateTo("/")}
+              onVerificationEvent={(evt) => {
+                pendingVerificationRef.current = evt;
+              }}
+            />
+          </Suspense>
+        ) : isRoutesRoute ? (
+          <div className="page-container routes-page">
+            <div className="page-head-inline">
+              <div>
+                <h1 className="page-title">Safe Routes</h1>
+                <p className="page-subtitle">
+                  Compare walking alternatives scored with available lighting, crime, emergency, infrastructure, and report data.
+                </p>
+              </div>
+              <Button variant="secondary" size="sm" onClick={openReportModal}>
+                <Flag size={14} aria-hidden="true" />
+                Report an Issue
+              </Button>
+            </div>
+            {renderPlannerWorkspace(true)}
+          </div>
+        ) : isReportsRoute ? (
+          <div className="page-container reports-page">
+            <div className="page-head-inline">
+              <div>
+                <span className="eyebrow">Public Safety Feed</span>
+                <h1 className="page-title">Community Reports</h1>
+                <p className="page-subtitle">
+                  Verified street observations shared by walkers. Confirm whether issues are still active or resolved.
+                </p>
+              </div>
+              <Button variant="primary" size="sm" onClick={openReportModal}>
+                <Flag size={14} aria-hidden="true" />
+                Report an Issue
+              </Button>
+            </div>
+
+            {publicSummary && (
+              <div className="reports-summary-row">
+                <div className="surface-card stat-tile">
+                  <span className="stat-label">Verified public reports</span>
+                  <strong className="stat-value">{publicSummary.total_reports ?? reports.length}</strong>
+                </div>
+                <div className="surface-card stat-tile">
+                  <span className="stat-label">Past 24 hours</span>
+                  <strong className="stat-value">
+                    {publicSummary.time_window_breakdown?.past_24_hours ?? 0}
+                  </strong>
+                </div>
+                <div className="surface-card stat-tile">
+                  <span className="stat-label">Decay window</span>
+                  <strong className="stat-value">15 days</strong>
+                  <span className="stat-sub">Reports fade automatically</span>
+                </div>
               </div>
             )}
 
-          </section>
-        )}
-
-        {/* Saved presets flyout */}
-        {railPanel === "saved" && presets.length > 0 && (
-          <section className="glass-card rail-flyout" aria-label="Saved safe walks">
-            <div className="rail-flyout-head">
-              <strong>Saved Safe Walks</strong>
-              <button type="button" className="input-clear-btn" onClick={() => setRailPanel(null)}><X size={14} /></button>
+            <div className="surface-card reports-filter-bar">
+              <div className="input-shell input-shell-grow">
+                <Search size={15} className="input-icon" aria-hidden="true" />
+                <input
+                  type="search"
+                  aria-label="Search verified reports"
+                  placeholder="Search verified reports..."
+                  value={reportSearch}
+                  onChange={(e) => setReportSearch(e.target.value)}
+                />
+              </div>
+              <select
+                aria-label="Filter reports by category"
+                className="form-select form-select-compact"
+                value={reportCategoryFilter}
+                onChange={(e) => setReportCategoryFilter(e.target.value)}
+              >
+                {REPORT_CATEGORY_FILTERS.map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+              <Button variant="secondary" size="sm" onClick={refreshReports} disabled={reportsLoading}>
+                <RefreshCw size={14} className={reportsLoading ? "spin" : ""} aria-hidden="true" />
+                Refresh
+              </Button>
             </div>
-            {presets.map((p) => (
-              <button key={p.id} type="button" className="suggestion-item" onClick={() => handleSelectPreset(p)}>
-                <span className="suggestion-name">{p.title}</span>
-                <span className="suggestion-sub">{p.city} · {p.subtitle}</span>
-              </button>
-            ))}
-          </section>
-        )}
 
-        {/* Recents flyout */}
-        {railPanel === "recents" && (
-          <section className="glass-card rail-flyout" aria-label="Recent directions">
-            <div className="rail-flyout-head">
-              <strong>Recent Routes</strong>
-              <button type="button" className="input-clear-btn" onClick={() => setRailPanel(null)}><X size={14} /></button>
-            </div>
-            {recentRoutes.length === 0 ? (
-              <p className="suggestion-sub" style={{ margin: "6px 4px" }}>No recent searches yet. Pick a destination to start.</p>
+            {reportsLoading && reports.length === 0 ? (
+              <LoadingState label="Loading verified community reports..." />
+            ) : reportsError ? (
+              <div className="surface-card">
+                <ErrorState
+                  title="Could not load community reports"
+                  message={reportsError}
+                  onRetry={refreshReports}
+                />
+              </div>
+            ) : filteredPublicReports.length === 0 ? (
+              <div className="surface-card">
+                <EmptyState
+                  icon={MessageSquareWarning}
+                  title="No verified reports match"
+                  description="Only moderator-verified reports appear publicly. Submit a report if you spot a lighting or walkway concern."
+                  action={
+                    <Button variant="primary" size="sm" onClick={openReportModal}>
+                      <Flag size={14} aria-hidden="true" />
+                      Report an Issue
+                    </Button>
+                  }
+                />
+              </div>
             ) : (
-              recentRoutes.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className="suggestion-item"
-                  onClick={() => {
-                    userEditedOriginRef.current = !item.origin.isLiveGps;
-                    setOrigin(item.origin);
-                    setDestination(item.destination);
-                    setDirectionsOpen(true);
-                    setRailPanel(null);
-                    runRouteSearch({ orig: item.origin, dest: item.destination });
-                  }}
-                >
-                  <span className="suggestion-name">{item.origin.name} → {item.destination.name}</span>
-                </button>
-              ))
-            )}
-          </section>
-        )}
-
-        {/* Route cards & smooth loading skeletons */}
-        {(loadingRoutes || routes.length > 0 || routeError || verificationBanner) && (
-          <section className="results-list scroll-pane" aria-label="Route choices">
-            {loadingRoutes && routes.length === 0 && (
-              <div className="skeleton-stack" aria-label="Finding safest walking routes">
-                {[0, 1, 2].map((i) => (
-                  <div key={i} className="route-skeleton-card">
-                    <div className="skeleton-line short" />
-                    <div className="skeleton-line full" />
-                    <div className="skeleton-line med" />
-                  </div>
+              <div className="reports-grid">
+                {filteredPublicReports.map((rep) => (
+                  <ReportCard key={rep.report_id} report={rep} onVote={handleVoteReport} />
                 ))}
               </div>
             )}
-            {verificationBanner && (
-              <div className="verified-banner" role="status">
+          </div>
+        ) : (
+          /* ── Home / Explore View ── */
+          <div className="page-container home-page">
+            {/* Compact Hero so search & map sit near the top of the viewport */}
+            <section className="hero-section">
+              <div className="hero-copy">
+                <h1 className="hero-title">Move through your city with more confidence.</h1>
+                <p className="hero-subtitle">
+                  Compare walking routes using contextual safety signals—lighting, historical crime,
+                  emergency access, walkway quality, and verified community reports.
+                </p>
+              </div>
+              <div className="hero-actions">
+                <Button variant="primary" size="lg" onClick={scrollToPlanner}>
+                  Find a Safer Route
+                  <ArrowRight size={16} aria-hidden="true" />
+                </Button>
+                <Button variant="secondary" size="lg" onClick={openReportModal}>
+                  <Flag size={15} aria-hidden="true" />
+                  Report an Issue
+                </Button>
+              </div>
+            </section>
+
+            {/* Primary Interactive Route Search + Map Workspace */}
+            {renderPlannerWorkspace(false)}
+
+            {/* How Safora Helps */}
+            <section ref={howItWorksRef} id="how-it-works" className="info-section">
+              <div className="section-head">
+                <span className="eyebrow">How Safora Helps</span>
+                <h2 className="section-title">Five transparent signals behind every score</h2>
+                <p className="section-sub">
+                  Safety scores are contextual 0–100 estimates to support your judgment. Missing data is scored
+                  neutrally rather than treated as safe, and scores never guarantee personal safety.
+                </p>
+              </div>
+              <div className="factors-grid">
+                {SAFETY_FACTORS.map((factor) => {
+                  const Icon = factor.icon;
+                  return (
+                    <article key={factor.title} className="surface-card factor-info-card">
+                      <div className="factor-info-icon" aria-hidden="true">
+                        <Icon size={18} />
+                      </div>
+                      <h3>{factor.title}</h3>
+                      <p>{factor.desc}</p>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Community Contribution Section (100% real API data) */}
+            <section className="info-section">
+              <div className="section-head-split">
                 <div>
-                  <div className="verified-banner-text">{verificationBanner.summary}</div>
-                  <div className="verified-banner-sub">Route cards updated · Reporter identity kept private</div>
+                  <span className="eyebrow">Community Contribution</span>
+                  <h2 className="section-title">Verified reports keep local awareness current</h2>
+                  <p className="section-sub">
+                    Every report is reviewed by a human moderator before affecting route scores.
+                    {publicSummary ? ` ${publicSummary.total_reports ?? reports.length} verified reports are currently active.` : ""}
+                  </p>
                 </div>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  style={{ width: 28, height: 28, flexShrink: 0 }}
-                  aria-label="Dismiss update notice"
-                  onClick={() => { setVerificationBanner(null); setHighlightedRouteIds([]); }}
-                >
-                  <X size={14} />
-                </button>
+                <div className="section-head-actions">
+                  <Button variant="secondary" size="sm" onClick={() => navigateTo("/community")}>
+                    <Building2 size={14} aria-hidden="true" />
+                    Browse reports
+                  </Button>
+                  <Button variant="primary" size="sm" onClick={openReportModal}>
+                    <Flag size={14} aria-hidden="true" />
+                    Report an Issue
+                  </Button>
+                </div>
               </div>
-            )}
 
-            {routeError && (
-              <div className="glass-card" style={{ padding: 14, color: "var(--coral)", fontSize: "0.85rem" }}>
-                {routeError}
-              </div>
-            )}
-
-            {routes.map((route) => (
-              <RouteCard
-                key={route.route_id}
-                route={route}
-                alternatives={routes}
-                isSelected={route.route_id === selectedRouteId}
-                isHighlighted={highlightedRouteIds.includes(route.route_id)}
-                confidence={routeConfidence}
-                theme={theme}
-                onSelect={setSelectedRouteId}
-                onShare={handleShareWalk}
-              />
-            ))}
-
-            {routes.length > 0 && (
-              <div className="privacy-note">
-                Walking directions by OSRM · Verified community checks ·{" "}
-                <a href="/admin" className="footer-mod-link" onClick={(e) => { e.preventDefault(); navigateTo("/admin"); }}>
-                  Moderator Portal
-                </a>
-              </div>
-            )}
-          </section>
+              {reportsLoading && reports.length === 0 ? (
+                <LoadingState label="Checking recent verified reports..." />
+              ) : reports.length === 0 ? (
+                <div className="surface-card">
+                  <EmptyState
+                    icon={MessageSquareWarning}
+                    title="No active verified reports yet"
+                    description="Spotted a broken streetlight or walkway hazard? Share a factual report so moderators can verify it for fellow walkers."
+                  />
+                </div>
+              ) : (
+                <div className="reports-grid reports-grid-3">
+                  {reports.slice(0, 3).map((rep) => (
+                    <ReportCard key={rep.report_id} report={rep} onVote={handleVoteReport} />
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
         )}
       </main>
 
-      {/* Bottom-Left Layers Card */}
-      <button
-        type="button"
-        className={`gmaps-layers-card ${theme === "dark" ? "night" : "day"}`}
-        onClick={handleToggleTheme}
-        aria-label={theme === "dark" ? "Switch to daylight map" : "Switch to twilight night map"}
-        title="Switch map layer (Daylight / Twilight)"
-      >
-        <div className="layers-preview" aria-hidden="true">
-          {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
-        </div>
-        <span className="layers-label">
-          <Layers size={12} aria-hidden="true" />
-          {theme === "dark" ? "Daylight" : "Night Map"}
-        </span>
-      </button>
+      {!isAdminRoute && (
+        <AppFooter onNavigate={navigateTo} onOpenReport={openReportModal} />
+      )}
 
-      {/* Report modal */}
       <ReportModal
         isOpen={reportModalOpen}
         onClose={() => setReportModalOpen(false)}
@@ -1135,7 +1390,6 @@ export default function App({ clerkEnabled = false }) {
         onSubmit={handleSubmitReport}
       />
 
-      {/* Toast */}
       {toast && (
         <div className="toast-bar" role="status" aria-live="polite">
           {toast}

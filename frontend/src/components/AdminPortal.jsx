@@ -1,19 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import logo from "../assets/logo.png";
 import L from "leaflet";
 import {
+  AlertTriangle,
   ArrowLeft,
   Check,
   Copy,
   KeyRound,
   Lock,
   LogOut,
-  Moon,
   RefreshCw,
   RotateCcw,
   Search,
   ShieldCheck,
-  Sun,
+  Sparkles,
   XCircle,
 } from "lucide-react";
 import {
@@ -23,6 +22,15 @@ import {
   resolveApiUrl,
   reviewReport,
 } from "../api";
+import { STREET_TILES, popup } from "../mapPresentation";
+import { formatRelativeAge } from "../safetyColors";
+import {
+  Button,
+  ConfirmDialog,
+  EmptyState,
+  ErrorState,
+  LoadingState,
+} from "./ui/Primitives";
 
 const STATUS_TABS = [
   { id: "pending", label: "Pending" },
@@ -32,39 +40,16 @@ const STATUS_TABS = [
   { id: "all", label: "All" },
 ];
 
-import { STREET_TILES, popup } from "../mapPresentation";
+const CATEGORY_OPTIONS = [
+  { value: "poor_lighting", label: "Poor lighting" },
+  { value: "road_hazard", label: "Road hazard" },
+  { value: "harassment", label: "Harassment" },
+  { value: "suspicious_activity", label: "Suspicious activity" },
+  { value: "infrastructure_problem", label: "Infrastructure" },
+  { value: "other", label: "Other" },
+];
 
-function EvidencePhoto({ url, adminKey }) {
-  const [photo, setPhoto] = useState("");
-  const [error, setError] = useState(false);
-  useEffect(() => {
-    const controller = new AbortController();
-    let objectUrl;
-    setPhoto("");
-    setError(false);
-    async function load() {
-      try {
-        if (!/^\/api\/uploads\/rep_[a-zA-Z0-9]+\.(jpg|png|webp)$/.test(url)) throw new Error();
-        const response = await fetch(resolveApiUrl(url), {
-          headers: { "X-Admin-Key": adminKey }, cache: "no-store",
-          redirect: "error", signal: controller.signal,
-        });
-        if (!response.ok) throw new Error();
-        const blob = await response.blob();
-        if (!controller.signal.aborted) {
-          objectUrl = URL.createObjectURL(blob);
-          setPhoto(objectUrl);
-        }
-      } catch {
-        if (!controller.signal.aborted) setError(true);
-      }
-    }
-    load();
-    return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [url, adminKey]);
-  if (error) return <p role="status">Evidence photo unavailable.</p>;
-  return photo ? <img src={photo} alt="Evidence attached to this report" style={{ maxWidth: "100%", maxHeight: 240 }} /> : null;
-}
+const CATEGORY_LABEL_MAP = Object.fromEntries(CATEGORY_OPTIONS.map((c) => [c.value, c.label]));
 
 function formatTime(isoString) {
   if (!isoString) return "Time unknown";
@@ -78,10 +63,63 @@ function formatTime(isoString) {
   });
 }
 
+function EvidencePhoto({ url, adminKey }) {
+  const [photo, setPhoto] = useState("");
+  const [error, setError] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let objectUrl;
+    setPhoto("");
+    setError(false);
+
+    async function load() {
+      try {
+        if (!/^\/api\/uploads\/rep_[a-zA-Z0-9]+\.(jpg|png|webp)$/.test(url)) {
+          throw new Error("Invalid upload path");
+        }
+        const response = await fetch(resolveApiUrl(url), {
+          headers: adminKey ? { "X-Admin-Key": adminKey } : {},
+          cache: "no-store",
+          redirect: "error",
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error("Fetch failed");
+        const blob = await response.blob();
+        if (!controller.signal.aborted) {
+          objectUrl = URL.createObjectURL(blob);
+          setPhoto(objectUrl);
+        }
+      } catch {
+        if (!controller.signal.aborted) setError(true);
+      }
+    }
+    load();
+    return () => {
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [url, adminKey]);
+
+  if (error) {
+    return (
+      <p className="hint" role="status">
+        Evidence photo could not be loaded.
+      </p>
+    );
+  }
+  return photo ? (
+    <img
+      src={photo}
+      alt="Moderator-only evidence attached to this report"
+      className="admin-evidence-img"
+    />
+  ) : null;
+}
+
 function AdminMapPreview({ reports, selectedReportId, onSelectReport, theme }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
-  const tileRef = useRef(null);
   const layerRef = useRef(null);
   const onSelectRef = useRef(onSelectReport);
 
@@ -90,33 +128,33 @@ function AdminMapPreview({ reports, selectedReportId, onSelectReport, theme }) {
   }, [onSelectReport]);
 
   useEffect(() => {
-    if (!containerRef.current || mapRef.current) return;
+    if (!containerRef.current || mapRef.current) return undefined;
     const map = L.map(containerRef.current, {
       center: [12.974, 77.597],
       zoom: 13,
       zoomControl: false,
     });
     L.control.zoom({ position: "bottomright" }).addTo(map);
-    const tiles = L.tileLayer(STREET_TILES, {
+    L.tileLayer(STREET_TILES, {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
       maxZoom: 19,
     }).addTo(map);
     const layer = L.layerGroup().addTo(map);
     mapRef.current = map;
-    tileRef.current = tiles;
     layerRef.current = layer;
 
+    let observer;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(() => map.invalidateSize({ animate: false }));
+      observer.observe(containerRef.current);
+    }
+
     return () => {
+      observer?.disconnect();
       map.remove();
       mapRef.current = null;
     };
   }, []);
-
-  useEffect(() => {
-    if (tileRef.current) {
-      tileRef.current.setUrl(STREET_TILES);
-    }
-  }, [theme]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -136,23 +174,21 @@ function AdminMapPreview({ reports, selectedReportId, onSelectReport, theme }) {
       if (isSelected) selectedCoords = ll;
 
       const colorMap = {
-        pending: "#f7c266",
-        verified: "#5de0b3",
-        rejected: "#8f9bb8",
-        duplicate: "#ff8b7b",
+        pending: "#a34d00",
+        verified: "#157347",
+        rejected: "#4f626e",
+        duplicate: "#b42318",
       };
-      const fillColor = colorMap[rep.review_status] || "#f7c266";
+      const fillColor = colorMap[rep.review_status] || "#a34d00";
 
       const marker = L.circleMarker(ll, {
         radius: isSelected ? 10 : 6,
-        color: isSelected ? "#ffffff" : "#0b1020",
-        weight: isSelected ? 2.5 : 1.5,
+        color: isSelected ? "#0d7377" : "#ffffff",
+        weight: isSelected ? 3 : 1.5,
         fillColor,
-        fillOpacity: isSelected ? 1 : 0.85,
+        fillOpacity: isSelected ? 1 : 0.88,
       })
-        .bindPopup(
-          popup(rep.category_label || rep.category, rep.description)
-        )
+        .bindPopup(popup(rep.category_label || rep.category, rep.description))
         .addTo(layer);
 
       marker.on("click", () => {
@@ -170,7 +206,8 @@ function AdminMapPreview({ reports, selectedReportId, onSelectReport, theme }) {
   return (
     <div
       ref={containerRef}
-      className="admin-map-canvas" data-map-theme={theme}
+      className="admin-map-canvas"
+      data-map-theme={theme}
       aria-label="Submitted report locations map"
     />
   );
@@ -178,7 +215,6 @@ function AdminMapPreview({ reports, selectedReportId, onSelectReport, theme }) {
 
 export default function AdminPortal({
   theme,
-  onToggleTheme,
   onNavigateHome,
   onVerificationEvent,
 }) {
@@ -187,6 +223,7 @@ export default function AdminPortal({
   );
   const [keyInput, setKeyInput] = useState("");
   const [authorized, setAuthorized] = useState(null); // null | true | false
+  const [authChecking, setAuthChecking] = useState(false);
   const [authError, setAuthError] = useState("");
   const [devModeOpen, setDevModeOpen] = useState(false);
 
@@ -194,19 +231,24 @@ export default function AdminPortal({
   const [duplicateClusters, setDuplicateClusters] = useState([]);
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const [busyId, setBusyId] = useState(null);
   const [actionError, setActionError] = useState("");
   const [lastEvent, setLastEvent] = useState(null);
+  const [sessionActivity, setSessionActivity] = useState([]);
 
   const [activeStatusTab, setActiveStatusTab] = useState("pending");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedReportId, setSelectedReportId] = useState(null);
+  const [corrections, setCorrections] = useState({});
+  const [pendingConfirm, setPendingConfirm] = useState(null); // { reportId, status, title, description, confirmLabel }
 
   const tabRefs = useRef({});
 
   const loadPortalData = useCallback(async (key) => {
     setLoading(true);
+    setLoadError("");
     try {
       const [repRes, sumRes] = await Promise.all([
         fetchModeratorReports(key),
@@ -220,13 +262,17 @@ export default function AdminPortal({
         list.some((r) => r.report_id === prev) ? prev : list[0]?.report_id || null
       );
     } catch (err) {
-      setActionError(err.message || "Could not load community reports.");
+      if (err.status === 401 || err.status === 503) {
+        setAuthorized(false);
+        setAuthError(err.message || "Moderator authorization failed.");
+      } else {
+        setLoadError(err.message || "Could not load community reports.");
+      }
     } finally {
       setLoading(false);
     }
   }, []);
 
-  // Verify stored key or dev bypass on mount
   useEffect(() => {
     let mounted = true;
     (async () => {
@@ -251,7 +297,9 @@ export default function AdminPortal({
 
   const handleUnlock = async (e) => {
     e.preventDefault();
+    if (authChecking) return;
     setAuthError("");
+    setAuthChecking(true);
     const candidate = keyInput.trim();
     try {
       await checkAdminAccess(candidate);
@@ -263,8 +311,10 @@ export default function AdminPortal({
       await loadPortalData(candidate);
     } catch (err) {
       setAuthError(
-        err.message || "Invalid admin key. Please check SAFEGUARD_ADMIN_KEY."
+        err.message || "Invalid moderator key. Access denied by server."
       );
+    } finally {
+      setAuthChecking(false);
     }
   };
 
@@ -272,17 +322,28 @@ export default function AdminPortal({
     sessionStorage.removeItem("safeguard_admin_key");
     setAdminKey("");
     setAuthorized(false);
+    setReports([]);
+    setSummary(null);
+    setDuplicateClusters([]);
     setLastEvent(null);
+    setSessionActivity([]);
+    setAuthError("");
   };
 
-  const [corrections, setCorrections] = useState({});
-  const changeField = (id, field, value) => setCorrections(old => ({ ...old, [id]: { ...old[id], [field]: value } }));
+  const changeField = (id, field, value) => {
+    setCorrections((old) => ({ ...old, [id]: { ...old[id], [field]: value } }));
+  };
 
-  const handleReviewAction = async (reportId, status) => {
+  const executeReviewAction = async (reportId, status) => {
     setActionError("");
     setBusyId(reportId);
     try {
-      const res = await reviewReport({ reportId, status, adminKey, ...(status === "verified" ? corrections[reportId] : {}) });
+      const res = await reviewReport({
+        reportId,
+        status,
+        adminKey,
+        ...(status === "verified" ? corrections[reportId] : {}),
+      });
       if (res.verification_event) {
         setLastEvent(res.verification_event);
         sessionStorage.setItem(
@@ -293,6 +354,16 @@ export default function AdminPortal({
           onVerificationEvent(res.verification_event);
         }
       }
+      setSessionActivity((prev) => [
+        {
+          id: `${reportId}-${Date.now()}`,
+          reportId,
+          status,
+          summary: res.verification_event?.summary || `Updated ${reportId} to ${status}`,
+          at: new Date().toISOString(),
+        },
+        ...prev,
+      ].slice(0, 8));
       await loadPortalData(adminKey);
     } catch (err) {
       if (err.status === 401 || err.status === 503) {
@@ -303,15 +374,38 @@ export default function AdminPortal({
       }
     } finally {
       setBusyId(null);
+      setPendingConfirm(null);
     }
+  };
+
+  const requestReviewAction = (report, status) => {
+    if (status === "rejected") {
+      setPendingConfirm({
+        reportId: report.report_id,
+        status,
+        title: "Dismiss this report?",
+        description: `Report ${report.report_id} will be hidden from public safety scores and maps. You can re-open it later if needed.`,
+        confirmLabel: "Dismiss report",
+      });
+      return;
+    }
+    if (status === "duplicate") {
+      setPendingConfirm({
+        reportId: report.report_id,
+        status,
+        title: "Mark as duplicate?",
+        description: `Report ${report.report_id} will be marked duplicate so it does not double-count against nearby routes.`,
+        confirmLabel: "Mark duplicate",
+      });
+      return;
+    }
+    executeReviewAction(report.report_id, status);
   };
 
   const statusCounts = useMemo(() => {
     const counts = { pending: 0, verified: 0, duplicate: 0, rejected: 0, all: reports.length };
     reports.forEach((r) => {
-      if (r.review_status in counts) {
-        counts[r.review_status] += 1;
-      }
+      if (r.review_status in counts) counts[r.review_status] += 1;
     });
     return counts;
   }, [reports]);
@@ -319,12 +413,8 @@ export default function AdminPortal({
   const filteredReports = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return reports.filter((rep) => {
-      if (activeStatusTab !== "all" && rep.review_status !== activeStatusTab) {
-        return false;
-      }
-      if (categoryFilter !== "all" && rep.category !== categoryFilter) {
-        return false;
-      }
+      if (activeStatusTab !== "all" && rep.review_status !== activeStatusTab) return false;
+      if (categoryFilter !== "all" && rep.category !== categoryFilter) return false;
       if (q) {
         const hay = `${rep.description} ${rep.category_label || ""} ${rep.report_id}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -335,10 +425,7 @@ export default function AdminPortal({
 
   const selectTab = (tabId) => {
     setActiveStatusTab(tabId);
-    const el = tabRefs.current[tabId];
-    if (el?.scrollIntoView) {
-      el.scrollIntoView({ block: "nearest", inline: "nearest" });
-    }
+    tabRefs.current[tabId]?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   };
 
   const handleTabKeyDown = (e, idx) => {
@@ -347,7 +434,6 @@ export default function AdminPortal({
     else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + STATUS_TABS.length) % STATUS_TABS.length;
     else if (e.key === "Home") nextIdx = 0;
     else if (e.key === "End") nextIdx = STATUS_TABS.length - 1;
-
     if (nextIdx !== null) {
       e.preventDefault();
       const targetTab = STATUS_TABS[nextIdx];
@@ -357,72 +443,60 @@ export default function AdminPortal({
   };
 
   return (
-    <div className="admin-shell">
-      <header className="top-bar admin-header">
-        <div className="brand">
-          <div className="brand-mark" aria-hidden="true">
-            <img src={logo} alt="Safora logo" style={{ width: 24, height: 24, objectFit: "contain" }} />
-          </div>
-          <div>
-            <div className="brand-title">SafeGuard · Moderator Portal</div>
-            <div className="brand-sub">Verify street reports · Reporter identities remain private</div>
-          </div>
+    <div className="page-container admin-page">
+      <div className="admin-top-row">
+        <div>
+          <span className="eyebrow">Moderator Workspace</span>
+          <h1 className="page-title">Admin Portal</h1>
+          <p className="page-subtitle">
+            Review submitted street reports, resolve duplicate clusters, and keep public safety signals accurate.
+          </p>
         </div>
 
-        <div className="top-actions">
+        <div className="admin-top-actions">
           {devModeOpen && authorized && (
-            <span className="meta-chip" style={{ color: "var(--amber)" }}>
-              Local dev bypass active
-            </span>
+            <span className="status-pill pending">Local dev bypass active</span>
           )}
-          <button
-            type="button"
-            className="pill-btn"
-            onClick={onNavigateHome}
-          >
+          <Button variant="secondary" size="sm" onClick={onNavigateHome}>
             <ArrowLeft size={14} aria-hidden="true" />
-            Back to Walk Map
-          </button>
+            Back to Explore
+          </Button>
           {authorized && !devModeOpen && (
-            <button type="button" className="pill-btn" onClick={handleLock}>
+            <Button variant="secondary" size="sm" onClick={handleLock}>
               <LogOut size={14} aria-hidden="true" />
-              Lock
-            </button>
+              Lock portal
+            </Button>
           )}
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label={theme === "dark" ? "Switch to daylight theme" : "Switch to twilight theme"}
-            onClick={onToggleTheme}
-          >
-            {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
-          </button>
         </div>
-      </header>
+      </div>
 
       {authorized === null ? (
-        <main className="admin-gate-wrap">
-          <div className="glass-card admin-gate-card">
-            <p className="dialog-sub">Checking moderator access...</p>
-          </div>
-        </main>
+        <div className="surface-card admin-gate-card-wrap">
+          <LoadingState label="Checking server-side moderator access..." />
+        </div>
       ) : authorized === false ? (
-        <main className="admin-gate-wrap">
-          <form className="glass-card admin-gate-card" onSubmit={handleUnlock}>
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <div className="brand-mark" aria-hidden="true">
-                <Lock size={18} />
+        <div className="admin-gate-wrap">
+          <form className="surface-card admin-gate-card" onSubmit={handleUnlock}>
+            <div className="admin-gate-head">
+              <div className="admin-lock-badge" aria-hidden="true">
+                <Lock size={20} />
               </div>
               <div>
-                <h1 style={{ margin: 0, fontSize: "1.1rem" }}>Moderator Access</h1>
-                <p className="dialog-sub">Enter your campus moderator key to review reports.</p>
+                <h2 className="section-title-sm">Moderator access required</h2>
+                <p className="dialog-sub">
+                  This area is protected by server-side authorization (`X-Admin-Key`). Ordinary users cannot
+                  view pending reports or evidence photos.
+                </p>
               </div>
             </div>
 
             <div className="field">
-              <label htmlFor="portal-admin-key">Admin Key</label>
+              <label htmlFor="portal-admin-key" className="field-label">
+                Moderator Key
+              </label>
               <span id="portal-key-hint" className="hint">
-                Validated against SAFEGUARD_ADMIN_KEY (never stored after closing this tab)
+                Validated against `SAFEGUARD_ADMIN_KEY` on the server. Stored only in this browser tab&apos;s
+                session memory and cleared when you lock or close the tab.
               </span>
               <input
                 id="portal-admin-key"
@@ -430,288 +504,376 @@ export default function AdminPortal({
                 required
                 autoFocus
                 aria-describedby="portal-key-hint"
-                placeholder="Enter X-Admin-Key"
+                placeholder="Enter moderator key"
                 value={keyInput}
                 onChange={(e) => setKeyInput(e.target.value)}
               />
             </div>
 
             {authError && (
-              <div role="alert" style={{ color: "var(--coral)", fontSize: "0.82rem", fontWeight: 600 }}>
+              <div className="form-error-banner" role="alert">
                 {authError}
               </div>
             )}
 
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-              <button type="button" className="pill-btn" onClick={onNavigateHome}>
-                Back to map
-              </button>
-              <button type="submit" className="pill-btn primary">
+            <div className="dialog-footer">
+              <Button variant="secondary" onClick={onNavigateHome}>
+                Return home
+              </Button>
+              <Button type="submit" variant="primary" disabled={authChecking}>
                 <KeyRound size={14} aria-hidden="true" />
-                Unlock Portal
-              </button>
+                {authChecking ? "Verifying..." : "Unlock Portal"}
+              </Button>
             </div>
           </form>
-        </main>
+        </div>
       ) : (
-        <main className="admin-workspace">
-          {/* Summary Strip */}
+        <div className="admin-workspace">
           {duplicateClusters.length > 0 && (
-            <div
-              className="glass-card"
-              role="alert"
-              style={{
-                padding: "10px 14px",
-                marginBottom: 12,
-                borderLeft: "4px solid var(--amber)",
-                fontSize: "0.84rem",
-              }}
-            >
-              <strong style={{ color: "var(--amber)" }}>
-                {duplicateClusters.length} duplicate cluster{duplicateClusters.length > 1 ? "s" : ""} detected
-              </strong>{" "}
-              —{" "}
-              {duplicateClusters
-                .map((c) => `${c.count} nearby "${c.category_label}" reports (${c.report_ids.join(", ")})`)
-                .join(" · ")}
+            <div className="alert-banner warning" role="alert">
+              <AlertTriangle size={17} aria-hidden="true" />
+              <div>
+                <strong>
+                  {duplicateClusters.length} duplicate cluster{duplicateClusters.length > 1 ? "s" : ""} detected
+                </strong>{" "}
+                —{" "}
+                {duplicateClusters
+                  .map((c) => `${c.count} nearby "${c.category_label}" reports (${c.report_ids.join(", ")})`)
+                  .join(" · ")}
+              </div>
             </div>
           )}
-          <section className="admin-stats-grid" aria-label="Report summary statistics">
-            <div className="glass-card stat-tile">
-              <span className="stat-label">Needs Review</span>
-              <strong className="stat-value" style={{ color: "var(--amber)" }}>
+
+          {/* Overview Metrics (real backend summary + queue counts) */}
+          <section className="admin-stats-grid" aria-label="Moderation summary metrics">
+            <div className="surface-card stat-tile">
+              <span className="stat-label">Pending review</span>
+              <strong className="stat-value stat-amber">
                 {summary?.status_breakdown?.pending ?? statusCounts.pending}
               </strong>
+              <span className="stat-sub">Awaiting human check</span>
             </div>
-            <div className="glass-card stat-tile">
-              <span className="stat-label">Verified Active</span>
-              <strong className="stat-value" style={{ color: "var(--mint)" }}>
+            <div className="surface-card stat-tile">
+              <span className="stat-label">Verified active</span>
+              <strong className="stat-value stat-green">
                 {summary?.verification_summary?.verified_count ?? statusCounts.verified}
               </strong>
+              <span className="stat-sub">Visible on public routes</span>
             </div>
-            <div className="glass-card stat-tile">
+            <div className="surface-card stat-tile">
               <span className="stat-label">Duplicates / Dismissed</span>
               <strong className="stat-value">
                 {(summary?.verification_summary?.duplicate_count ?? statusCounts.duplicate) +
                   (summary?.verification_summary?.rejected_count ?? statusCounts.rejected)}
               </strong>
+              <span className="stat-sub">Excluded from scores</span>
             </div>
-            <div className="glass-card stat-tile">
-              <span className="stat-label">Past 24 Hours</span>
+            <div className="surface-card stat-tile">
+              <span className="stat-label">Past 24 hours</span>
               <strong className="stat-value">
                 {summary?.time_window_breakdown?.past_24_hours ?? 0}
               </strong>
+              <span className="stat-sub">New submissions</span>
             </div>
           </section>
 
           {lastEvent && (
-            <div className="verified-banner" role="status">
-              <div>
-                <div className="verified-banner-text">{lastEvent.summary}</div>
-                <div className="verified-banner-sub">
-                  Route cards refreshed automatically · Reporter identity hidden
-                </div>
+            <div className="alert-banner success" role="status">
+              <ShieldCheck size={17} aria-hidden="true" />
+              <div className="alert-banner-grow">
+                <strong>Moderation update saved:</strong> {lastEvent.summary}
+                <div className="hint">Live SSE updates pushed to active walker views. Reporter identity remains hidden.</div>
               </div>
-              <button type="button" className="pill-btn" onClick={onNavigateHome}>
-                View on Walk Map
-              </button>
+              <Button variant="secondary" size="sm" onClick={onNavigateHome}>
+                View on map
+              </Button>
             </div>
           )}
 
           {actionError && (
-            <div role="alert" className="glass-card" style={{ padding: 12, color: "var(--coral)", fontSize: "0.84rem" }}>
+            <div className="form-error-banner" role="alert">
               {actionError}
             </div>
           )}
 
-          {/* Split Queue + Map */}
-          <section className="admin-split">
-            <div className="glass-card admin-queue-card">
-              <div className="admin-queue-controls">
-                <div
-                  className="admin-tablist scroll-pane"
-                  role="tablist"
-                  aria-label="Filter reports by review status"
-                >
-                  {STATUS_TABS.map((tab, idx) => (
-                    <button
-                      key={tab.id}
-                      ref={(el) => {
-                        tabRefs.current[tab.id] = el;
-                      }}
-                      id={`tab-${tab.id}`}
-                      type="button"
-                      role="tab"
-                      className="admin-tab"
-                      aria-selected={activeStatusTab === tab.id}
-                      tabIndex={activeStatusTab === tab.id ? 0 : -1}
-                      onClick={() => selectTab(tab.id)}
-                      onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                    >
-                      {tab.label} ({statusCounts[tab.id] ?? 0})
-                    </button>
-                  ))}
-                </div>
-
-                <div className="admin-filter-row">
-                  <div className="place-input-wrap" style={{ flex: 1, padding: "6px 10px" }}>
-                    <Search size={14} style={{ color: "var(--muted)" }} aria-hidden="true" />
-                    <input
-                      type="search"
-                      aria-label="Search reports"
-                      placeholder="Filter by note or report ID..."
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                    />
-                  </div>
-                  <select
-                    aria-label="Filter by category"
-                    className="admin-select"
-                    value={categoryFilter}
-                    onChange={(e) => setCategoryFilter(e.target.value)}
-                  >
-                    <option value="all">All categories</option>
-                    <option value="poor_lighting">Poor lighting</option>
-                    <option value="road_hazard">Road hazard</option>
-                    <option value="harassment">Harassment</option>
-                    <option value="suspicious_activity">Suspicious activity</option>
-                    <option value="infrastructure_problem">Infrastructure</option>
-                    <option value="other">Other</option>
-                  </select>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    aria-label="Refresh reports"
-                    onClick={() => loadPortalData(adminKey)}
-                  >
-                    <RefreshCw size={15} className={loading ? "spin" : ""} />
-                  </button>
-                </div>
-              </div>
-
-              <div
-                role="tabpanel"
-                aria-labelledby={`tab-${activeStatusTab}`}
-                className="admin-queue-list scroll-pane"
-              >
-                {filteredReports.length === 0 ? (
-                  <div className="hint" style={{ padding: 16, textAlign: "center" }}>
-                    No reports in this view.
-                  </div>
-                ) : (
-                  filteredReports.map((rep) => {
-                    const isSelected = rep.report_id === selectedReportId;
-                    const busy = busyId === rep.report_id;
-                    return (
-                      <article
-                        key={rep.report_id}
-                        className={`admin-report-row ${isSelected ? "selected" : ""}`}
-                        onClick={() => setSelectedReportId(rep.report_id)}
-                      >
-                        <div className="admin-row-head">
-                          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                            <strong>{rep.category_label || rep.category}</strong>
-                            <span className={`status-pill ${rep.review_status}`}>
-                              {rep.review_status}
-                            </span>
-                            {rep.classification?.needs_review && (
-                              <span className="meta-chip">AI needs review</span>
-                            )}
-                            {rep.possible_duplicate_of && (
-                              <span className="meta-chip" style={{ color: "var(--coral)" }}>
-                                Possible duplicate of {rep.possible_duplicate_of}
-                              </span>
-                            )}
-                          </div>
-                          <span className="hint">{formatTime(rep.incident_time || rep.submission_timestamp)}</span>
-                        </div>
-
-                        <p style={{ margin: "6px 0", fontSize: "0.87rem", lineHeight: 1.4 }}>
-                          {rep.description}
-                        </p>
-
-                        {isSelected && rep.image_url && <EvidencePhoto url={rep.image_url} adminKey={adminKey} />}
-                        <div className="admin-row-foot">
-                          <span className="hint">
-                            {rep.report_id} · Severity {rep.severity}/5
-                          </span>
-
-                          {rep.review_status !== "verified" && <div className="review-fields">
-                            <label>Category <select value={corrections[rep.report_id]?.category ?? rep.category}
-                              onChange={e => changeField(rep.report_id, "category", e.target.value)}>
-                              {["poor_lighting", "road_hazard", "harassment", "suspicious_activity", "infrastructure_problem", "other"].map(c =>
-                                <option key={c} value={c}>{c.replaceAll("_", " ")}</option>)}
-                            </select></label>
-                            <label>Severity <select value={corrections[rep.report_id]?.severity ?? rep.severity}
-                              onChange={e => changeField(rep.report_id, "severity", Number(e.target.value))}>
-                              {[1,2,3,4,5].map(n => <option key={n}>{n}</option>)}
-                            </select></label>
-                          </div>}
-                          <div className="mod-item-actions" onClick={(e) => e.stopPropagation()}>
-                            {rep.review_status !== "verified" && (
-                              <button
-                                type="button"
-                                className="pill-btn primary"
-                                disabled={busy}
-                                onClick={() => handleReviewAction(rep.report_id, "verified")}
-                              >
-                                <Check size={14} aria-hidden="true" />
-                                Verify
-                              </button>
-                            )}
-                            {rep.review_status !== "duplicate" && (
-                              <button
-                                type="button"
-                                className="pill-btn"
-                                disabled={busy}
-                                onClick={() => handleReviewAction(rep.report_id, "duplicate")}
-                              >
-                                <Copy size={13} aria-hidden="true" />
-                                Duplicate
-                              </button>
-                            )}
-                            {rep.review_status !== "rejected" && (
-                              <button
-                                type="button"
-                                className="pill-btn"
-                                disabled={busy}
-                                onClick={() => handleReviewAction(rep.report_id, "rejected")}
-                              >
-                                <XCircle size={13} aria-hidden="true" />
-                                Dismiss
-                              </button>
-                            )}
-                            {rep.review_status !== "pending" && (
-                              <button
-                                type="button"
-                                className="pill-btn"
-                                disabled={busy}
-                                onClick={() => handleReviewAction(rep.report_id, "pending")}
-                              >
-                                <RotateCcw size={13} aria-hidden="true" />
-                                Re-open
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      </article>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-
-            <div className="glass-card admin-map-card">
-              <AdminMapPreview
-                reports={filteredReports}
-                selectedReportId={selectedReportId}
-                onSelectReport={setSelectedReportId}
-                theme={theme}
+          {loadError ? (
+            <div className="surface-card">
+              <ErrorState
+                title="Could not load moderation queue"
+                message={loadError}
+                onRetry={() => loadPortalData(adminKey)}
               />
             </div>
-          </section>
-        </main>
+          ) : (
+            <section className="admin-split">
+              <div className="surface-card admin-queue-card">
+                <div className="admin-queue-controls">
+                  <div
+                    className="admin-tablist scroll-pane"
+                    role="tablist"
+                    aria-label="Filter reports by review status"
+                  >
+                    {STATUS_TABS.map((tab, idx) => (
+                      <button
+                        key={tab.id}
+                        ref={(el) => {
+                          tabRefs.current[tab.id] = el;
+                        }}
+                        id={`tab-${tab.id}`}
+                        type="button"
+                        role="tab"
+                        className="admin-tab"
+                        aria-selected={activeStatusTab === tab.id}
+                        tabIndex={activeStatusTab === tab.id ? 0 : -1}
+                        onClick={() => selectTab(tab.id)}
+                        onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                      >
+                        {tab.label} ({statusCounts[tab.id] ?? 0})
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="admin-filter-row">
+                    <div className="input-shell input-shell-grow">
+                      <Search size={14} className="input-icon" aria-hidden="true" />
+                      <input
+                        type="search"
+                        aria-label="Search reports"
+                        placeholder="Search description or report ID..."
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                      />
+                    </div>
+                    <select
+                      aria-label="Filter by category"
+                      className="form-select form-select-compact"
+                      value={categoryFilter}
+                      onChange={(e) => setCategoryFilter(e.target.value)}
+                    >
+                      <option value="all">All categories</option>
+                      {CATEGORY_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                    <Button
+                      variant="secondary"
+                      size="icon"
+                      aria-label="Refresh reports"
+                      onClick={() => loadPortalData(adminKey)}
+                      disabled={loading}
+                    >
+                      <RefreshCw size={15} className={loading ? "spin" : ""} />
+                    </Button>
+                  </div>
+                </div>
+
+                <div
+                  role="tabpanel"
+                  aria-labelledby={`tab-${activeStatusTab}`}
+                  className="admin-queue-list scroll-pane"
+                >
+                  {loading && reports.length === 0 ? (
+                    <LoadingState label="Loading moderation queue..." />
+                  ) : filteredReports.length === 0 ? (
+                    <EmptyState
+                      title="No reports in this view"
+                      description="Try switching status tabs or clearing your search filter."
+                    />
+                  ) : (
+                    filteredReports.map((rep) => {
+                      const isSelected = rep.report_id === selectedReportId;
+                      const busy = busyId === rep.report_id;
+                      const clf = rep.classification;
+                      const hasAiSuggestion = clf && clf.suggested_category;
+                      const confPct =
+                        typeof clf?.confidence === "number" && Number.isFinite(clf.confidence)
+                          ? Math.round(clf.confidence * 100)
+                          : null;
+
+                      return (
+                        <article
+                          key={rep.report_id}
+                          className={`admin-report-row ${isSelected ? "selected" : ""}`}
+                          onClick={() => setSelectedReportId(rep.report_id)}
+                        >
+                          <div className="admin-row-head">
+                            <div className="admin-row-badges">
+                              <strong>{rep.category_label || rep.category}</strong>
+                              <span className={`status-pill ${rep.review_status}`}>
+                                {rep.review_status}
+                              </span>
+                              {rep.possible_duplicate_of && (
+                                <span className="status-pill duplicate">
+                                  Possible duplicate of {rep.possible_duplicate_of}
+                                </span>
+                              )}
+                            </div>
+                            <span className="hint">{formatTime(rep.incident_time || rep.submission_timestamp)}</span>
+                          </div>
+
+                          <p className="admin-row-desc">{rep.description}</p>
+
+                          {hasAiSuggestion && (
+                            <div className="admin-ai-box">
+                              <Sparkles size={14} aria-hidden="true" />
+                              <div>
+                                <strong>AI suggestion</strong> (not final decision):{" "}
+                                {CATEGORY_LABEL_MAP[clf.suggested_category] || clf.suggested_category}
+                                {confPct !== null ? ` · ${confPct}% confidence` : ""}
+                                {clf.needs_review ? " · flagged for human review" : ""}
+                                {clf.explanation && <div className="hint">{clf.explanation}</div>}
+                                <div className="hint">A human moderator makes the final decision.</div>
+                              </div>
+                            </div>
+                          )}
+
+                          {isSelected && rep.image_url && (
+                            <EvidencePhoto url={rep.image_url} adminKey={adminKey} />
+                          )}
+
+                          <div className="admin-row-foot">
+                            <span className="hint">
+                              {rep.report_id} · Severity {rep.severity}/5 ·{" "}
+                              {Number(rep.latitude).toFixed(4)}, {Number(rep.longitude).toFixed(4)}
+                            </span>
+
+                            {rep.review_status !== "verified" && (
+                              <div className="review-fields" onClick={(e) => e.stopPropagation()}>
+                                <label className="inline-field">
+                                  <span>Category</span>
+                                  <select
+                                    className="form-select form-select-compact"
+                                    value={corrections[rep.report_id]?.category ?? rep.category}
+                                    onChange={(e) => changeField(rep.report_id, "category", e.target.value)}
+                                  >
+                                    {CATEGORY_OPTIONS.map((c) => (
+                                      <option key={c.value} value={c.value}>
+                                        {c.label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                                <label className="inline-field">
+                                  <span>Severity</span>
+                                  <select
+                                    className="form-select form-select-compact"
+                                    value={corrections[rep.report_id]?.severity ?? rep.severity}
+                                    onChange={(e) => changeField(rep.report_id, "severity", Number(e.target.value))}
+                                  >
+                                    {[1, 2, 3, 4, 5].map((n) => (
+                                      <option key={n} value={n}>
+                                        {n}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                              </div>
+                            )}
+
+                            <div className="mod-item-actions" onClick={(e) => e.stopPropagation()}>
+                              {rep.review_status !== "verified" && (
+                                <Button
+                                  variant="primary"
+                                  size="sm"
+                                  disabled={busy}
+                                  onClick={() => requestReviewAction(rep, "verified")}
+                                >
+                                  <Check size={14} aria-hidden="true" />
+                                  Verify
+                                </Button>
+                              )}
+                              {rep.review_status !== "duplicate" && (
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  disabled={busy}
+                                  onClick={() => requestReviewAction(rep, "duplicate")}
+                                >
+                                  <Copy size={13} aria-hidden="true" />
+                                  Duplicate
+                                </Button>
+                              )}
+                              {rep.review_status !== "rejected" && (
+                                <Button
+                                  variant="danger"
+                                  size="sm"
+                                  disabled={busy}
+                                  onClick={() => requestReviewAction(rep, "rejected")}
+                                >
+                                  <XCircle size={13} aria-hidden="true" />
+                                  Dismiss
+                                </Button>
+                              )}
+                              {rep.review_status !== "pending" && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={busy}
+                                  onClick={() => requestReviewAction(rep, "pending")}
+                                >
+                                  <RotateCcw size={13} aria-hidden="true" />
+                                  Re-open
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+                        </article>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              <div className="admin-side-col">
+                <div className="surface-card admin-map-card">
+                  <AdminMapPreview
+                    reports={filteredReports}
+                    selectedReportId={selectedReportId}
+                    onSelectReport={setSelectedReportId}
+                    theme={theme}
+                  />
+                </div>
+
+                <div className="surface-card admin-activity-card">
+                  <h2 className="section-title-xs">Recent moderation activity (this session)</h2>
+                  {sessionActivity.length === 0 ? (
+                    <p className="hint" style={{ margin: 0 }}>
+                      Actions you take during this session will appear here.
+                    </p>
+                  ) : (
+                    <ul className="activity-list">
+                      {sessionActivity.map((item) => (
+                        <li key={item.id} className="activity-item">
+                          <span className={`status-pill ${item.status}`}>{item.status}</span>
+                          <span className="activity-summary">{item.summary}</span>
+                          <span className="hint">{formatRelativeAge(item.at)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            </section>
+          )}
+        </div>
       )}
+
+      <ConfirmDialog
+        isOpen={Boolean(pendingConfirm)}
+        title={pendingConfirm?.title || "Confirm action"}
+        description={pendingConfirm?.description || ""}
+        confirmLabel={pendingConfirm?.confirmLabel || "Confirm"}
+        variant="danger"
+        busy={Boolean(busyId)}
+        onCancel={() => setPendingConfirm(null)}
+        onConfirm={() => {
+          if (pendingConfirm) {
+            executeReviewAction(pendingConfirm.reportId, pendingConfirm.status);
+          }
+        }}
+      />
     </div>
   );
 }

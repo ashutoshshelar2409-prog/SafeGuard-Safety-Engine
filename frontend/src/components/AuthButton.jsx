@@ -1,5 +1,6 @@
 import React from "react";
 import { SignInButton, UserButton, useUser } from "@clerk/react";
+import { Button } from "./ui/Primitives";
 
 function ClerkAuthInner() {
   const { isSignedIn } = useUser();
@@ -7,9 +8,9 @@ function ClerkAuthInner() {
   if (!isSignedIn) {
     return (
       <SignInButton mode="modal">
-        <button type="button" className="pill-btn" title="Sign in">
+        <Button variant="ghost" size="sm" title="Sign in">
           Sign in
-        </button>
+        </Button>
       </SignInButton>
     );
   }

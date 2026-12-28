@@ -182,6 +182,10 @@ def create_app(
     web_root = os.path.abspath("web")
 
     @app.get("/", include_in_schema=False)
+    @app.get("/routes", include_in_schema=False)
+    @app.get("/routes/{subpath:path}", include_in_schema=False)
+    @app.get("/community", include_in_schema=False)
+    @app.get("/community/{subpath:path}", include_in_schema=False)
     @app.get("/admin", include_in_schema=False)
     @app.get("/admin/{subpath:path}", include_in_schema=False)
     def serve_spa(subpath: str = ""):

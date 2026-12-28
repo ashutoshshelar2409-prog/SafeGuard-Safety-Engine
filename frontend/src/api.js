@@ -75,6 +75,11 @@ export async function fetchReports(status = "all") {
   return parseJsonResponse(res);
 }
 
+export async function fetchPublicSummary() {
+  const res = await fetch(`${API_BASE}/reports/summary`);
+  return parseJsonResponse(res);
+}
+
 export async function fetchModeratorReports(key) {
   const res = await fetch(`${API_BASE}/admin/reports`, {
     headers: key ? { "X-Admin-Key": key } : {},

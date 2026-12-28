@@ -19,6 +19,7 @@ export default function RouteMap({
   onPickLocation,
   onLocationDetected,
   onRecenterOrigin,
+  className = "",
 }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
@@ -35,9 +36,9 @@ export default function RouteMap({
     pickModeRef.current = pickLocationMode;
   }, [onPickLocation, pickLocationMode]);
 
-  // Initialize Leaflet map once
+  // Initialize Leaflet map once and keep container size synced
   useEffect(() => {
-    if (!containerRef.current || mapRef.current) return;
+    if (!containerRef.current || mapRef.current) return undefined;
 
     const map = L.map(containerRef.current, {
       center: [12.974, 77.597],
@@ -81,7 +82,16 @@ export default function RouteMap({
     routeLayerRef.current = routeLayer;
     markerLayerRef.current = markerLayer;
 
+    let observer;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(() => {
+        map.invalidateSize({ animate: false });
+      });
+      observer.observe(containerRef.current);
+    }
+
     return () => {
+      observer?.disconnect();
       map.remove();
       mapRef.current = null;
     };
@@ -119,12 +129,11 @@ export default function RouteMap({
       const safetyMeta = getSafetyColorMeta(route.safety_score, route.data_coverage, theme);
       const strokeColor = safetyMeta.color;
 
-      // Soft outer glow for the selected path
       if (isSelected) {
         L.polyline(latlngs, {
           color: strokeColor,
           weight: 12,
-          opacity: 0.22,
+          opacity: 0.2,
           lineCap: "round",
         }).addTo(routeLayer);
       }
@@ -137,19 +146,19 @@ export default function RouteMap({
         lineCap: "round",
       }).addTo(routeLayer);
 
-      // Render colour-coded 300m segments over the selected route when available
+      // Render colour-coded ~300 m segments over the selected route when available
       if (isSelected && Array.isArray(route.segments) && route.segments.length > 1) {
         route.segments.forEach((seg) => {
           const segPts = (seg.coordinates || []).map((pt) => [pt.latitude, pt.longitude]);
           if (segPts.length < 2) return;
-          const segColor = getSafetyColorMeta(seg.safety_score, route.data_coverage, theme).color;
+          const segMeta = getSafetyColorMeta(seg.safety_score, route.data_coverage, theme);
           L.polyline(segPts, {
-            color: segColor,
+            color: segMeta.color,
             weight: 6,
-            opacity: 0.95,
+            opacity: 0.96,
             lineCap: "round",
           })
-            .bindTooltip(`Segment ${seg.segment_index}: ${Math.round(seg.safety_score)}/100`)
+            .bindTooltip(`Segment ${seg.segment_index}: ${Math.round(seg.safety_score)}/100 (${segMeta.label})`)
             .addTo(routeLayer);
         });
       }
@@ -158,14 +167,13 @@ export default function RouteMap({
         if (onSelectRoute) onSelectRoute(route.route_id);
       });
 
-      // Nearest help spot pin for the active route
       const help = route.street_observation?.nearest_help_spot;
       if (isSelected && help && help.latitude && help.longitude) {
         L.circleMarker([help.latitude, help.longitude], {
           radius: 7,
           color: "#ffffff",
           weight: 2,
-          fillColor: "#5de0b3",
+          fillColor: "#0d7377",
           fillOpacity: 0.95,
         })
           .bindPopup(popup(help.name, help.label))
@@ -173,15 +181,14 @@ export default function RouteMap({
       }
     });
 
-    // Origin & Destination pins
     if (origin?.latitude != null && origin?.longitude != null) {
       const ll = [origin.latitude, origin.longitude];
       bounds.push(ll);
       L.circleMarker(ll, {
         radius: 8,
-        color: "#0b1020",
-        weight: 2,
-        fillColor: "#5de0b3",
+        color: "#ffffff",
+        weight: 2.5,
+        fillColor: "#0d7377",
         fillOpacity: 1,
       })
         .bindPopup(popup("Start", origin.name || "Origin"))
@@ -193,24 +200,24 @@ export default function RouteMap({
       bounds.push(ll);
       L.circleMarker(ll, {
         radius: 8,
-        color: "#0b1020",
-        weight: 2,
-        fillColor: "#f7c266",
+        color: "#ffffff",
+        weight: 2.5,
+        fillColor: "#a34d00",
         fillOpacity: 1,
       })
         .bindPopup(popup("Destination", destination.name || "Destination"))
         .addTo(markerLayer);
     }
 
-    // Verified community report markers (privacy-safe + Still an issue / Fixed votes)
+    // Verified community report markers (DOM-safe popup() + live voting)
     reports.forEach((rep) => {
       if (rep.review_status !== "verified") return;
       const isResolved = Boolean(rep.is_resolved);
       const isLighting = rep.category === "poor_lighting" || rep.category === "streetlight_failure";
-      const fillColor = isResolved ? "#188038" : isLighting ? "#f7c266" : "#ff8b7b";
+      const fillColor = isResolved ? "#157347" : isLighting ? "#a34d00" : "#b42318";
 
       const node = popup(
-        `${rep.category_label || "Verified check"}${isResolved ? " (Fixed)" : ""}`,
+        `${rep.category_label || "Verified report"}${isResolved ? " (Resolved)" : ""}`,
         rep.description
       );
       const actions = document.createElement("div");
@@ -218,14 +225,14 @@ export default function RouteMap({
 
       const stillBtn = document.createElement("button");
       stillBtn.type = "button";
-      stillBtn.className = "pill-btn";
-      stillBtn.style.cssText = "padding:3px 8px;font-size:11px;min-height:26px;";
+      stillBtn.className = "btn btn-secondary btn-sm";
+      stillBtn.style.cssText = "padding:4px 8px;font-size:11px;min-height:28px;";
       stillBtn.textContent = `Still an issue (${rep.still_issue_votes || 0})`;
 
       const fixedBtn = document.createElement("button");
       fixedBtn.type = "button";
-      fixedBtn.className = "pill-btn";
-      fixedBtn.style.cssText = "padding:3px 8px;font-size:11px;min-height:26px;";
+      fixedBtn.className = "btn btn-ghost btn-sm";
+      fixedBtn.style.cssText = "padding:4px 8px;font-size:11px;min-height:28px;";
       fixedBtn.textContent = `Fixed (${rep.fixed_votes || 0})`;
 
       const handleVote = async (voteType, btn) => {
@@ -250,37 +257,39 @@ export default function RouteMap({
 
       L.circleMarker([rep.latitude, rep.longitude], {
         radius: 6,
-        color: "#0b1020",
+        color: "#ffffff",
         weight: 1.5,
         fillColor,
-        fillOpacity: isResolved ? 0.65 : 0.9,
+        fillOpacity: isResolved ? 0.7 : 0.92,
       })
         .bindPopup(node)
         .addTo(markerLayer);
     });
 
-    // Picked spot marker for new report
     if (pickedLocation?.latitude && pickedLocation?.longitude) {
       L.circleMarker([pickedLocation.latitude, pickedLocation.longitude], {
         radius: 9,
         color: "#ffffff",
-        weight: 2,
-        fillColor: "#ff8b7b",
+        weight: 2.5,
+        fillColor: "#b42318",
         fillOpacity: 0.95,
       }).addTo(markerLayer);
     }
 
     if (bounds.length >= 2 && !pickLocationMode) {
-      map.fitBounds(bounds, {
-        paddingTopLeft: [window.innerWidth > 760 ? 480 : 16, window.innerWidth > 760 ? 80 : 16],
-        paddingBottomRight: [40, window.innerWidth > 760 ? 40 : 16],
-        maxZoom: 15,
-      });
+      map.fitBounds(bounds, { padding: [36, 36], maxZoom: 15 });
     }
   }, [routes, selectedRouteId, reports, origin, destination, pickedLocation, pickLocationMode, onSelectRoute, theme]);
 
+  const legendItems = [
+    { label: "Lower concern", color: getSafetyColorMeta(85, "supported", theme).color },
+    { label: "Use caution", color: getSafetyColorMeta(60, "supported", theme).color },
+    { label: "Elevated concern", color: getSafetyColorMeta(30, "supported", theme).color },
+    { label: "Limited data", color: getSafetyColorMeta(null, "sparse", theme).color },
+  ];
+
   return (
-    <>
+    <div className={`map-frame ${className}`}>
       {mapReady && (
         <UserLocation
           mapRef={mapRef}
@@ -288,13 +297,32 @@ export default function RouteMap({
           onRecenterOrigin={onRecenterOrigin}
         />
       )}
-      <div ref={containerRef} className="map-canvas" data-map-theme={theme} aria-label="Interactive safety route map" />
+      <div
+        ref={containerRef}
+        className="map-canvas"
+        data-map-theme={theme}
+        aria-label="Interactive safety route map"
+      />
+      <div className="map-legend" aria-label="Route safety color legend">
+        {legendItems.map((item) => (
+          <span key={item.label} className="map-legend-item">
+            <span className="map-legend-dot" style={{ backgroundColor: item.color }} aria-hidden="true" />
+            <span>{item.label}</span>
+          </span>
+        ))}
+      </div>
       {tilesUnavailable && (
         <div className="map-tile-notice" role="status">
-          Street map tiles unavailable.
-          <button type="button" className="pill-btn" onClick={() => tileLayerRef.current?.redraw()}>Retry</button>
+          <span>Street map tiles unavailable.</span>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => tileLayerRef.current?.redraw()}
+          >
+            Retry
+          </button>
         </div>
       )}
-    </>
+    </div>
   );
 }

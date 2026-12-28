@@ -29,12 +29,21 @@ import {
   submitReport,
   voteOnReport,
 } from "./api";
+import ActiveJourney from "./components/ActiveJourney";
 import AppFooter from "./components/AppFooter";
 import AppHeader from "./components/AppHeader";
+import JourneyModal from "./components/JourneyModal";
 import ReportCard from "./components/ReportCard";
 import ReportModal from "./components/ReportModal";
 import RouteCard from "./components/RouteCard";
 import RouteMap from "./components/RouteMap";
+import TrustedContactView from "./components/TrustedContactView";
+import {
+  clearJourneySession,
+  createJourney,
+  loadJourneySession,
+  saveJourneySession,
+} from "./services/journeyApi";
 import {
   Button,
   EmptyState,
@@ -322,6 +331,9 @@ export default function App({ clerkEnabled = false }) {
   const [pickLocationMode, setPickLocationMode] = useState(false);
   const [pickedLocation, setPickedLocation] = useState(null);
 
+  const [journeySession, setJourneySession] = useState(() => loadJourneySession());
+  const [journeyModalRoute, setJourneyModalRoute] = useState(null);
+
   const [verificationBanner, setVerificationBanner] = useState(null);
   const [highlightedRouteIds, setHighlightedRouteIds] = useState([]);
   const [toast, setToast] = useState("");
@@ -335,6 +347,9 @@ export default function App({ clerkEnabled = false }) {
   const isAdminRoute = pathname === "/admin" || pathname.startsWith("/admin/");
   const isRoutesRoute = pathname === "/routes" || pathname.startsWith("/routes/");
   const isReportsRoute = pathname === "/community" || pathname.startsWith("/community/");
+  const isJourneyRoute = pathname === "/journey" || pathname.startsWith("/journey/");
+  const sharedMatch = pathname.match(/^\/shared\/journey\/([^/]+)/);
+  const sharedToken = sharedMatch ? decodeURIComponent(sharedMatch[1]) : null;
 
   useEffect(() => {
     const onPopState = () => setPathname(window.location.pathname || "/");
@@ -794,6 +809,25 @@ export default function App({ clerkEnabled = false }) {
     });
   }, [reports, reportCategoryFilter, reportSearch]);
 
+  const handleStartJourney = async (payload) => {
+    const res = await createJourney(payload);
+    const session = {
+      journeyId: res.journey.id,
+      ownerToken: res.owner_token,
+      sharePath: res.share_path || null,
+    };
+    saveJourneySession(session);
+    setJourneySession(session);
+    showToast("Safe Journey Guardian started.");
+    navigateTo("/journey");
+  };
+
+  const handleJourneyEnded = () => {
+    clearJourneySession();
+    setJourneySession(null);
+    navigateTo("/");
+  };
+
   const handleSearchSubmit = (e) => {
     e.preventDefault();
     if (!origin || !destination) {
@@ -1090,6 +1124,7 @@ export default function App({ clerkEnabled = false }) {
                   theme={theme}
                   onSelect={setSelectedRouteId}
                   onShare={handleShareWalk}
+                  onStartJourney={(r) => setJourneyModalRoute(r)}
                 />
               ))}
             </>
@@ -1148,10 +1183,40 @@ export default function App({ clerkEnabled = false }) {
         theme={theme}
         onToggleTheme={handleToggleTheme}
         clerkEnabled={clerkEnabled}
+        hasActiveJourney={Boolean(journeySession)}
       />
 
       <main id="main-content" className="site-main">
-        {isAdminRoute ? (
+        {sharedToken ? (
+          <TrustedContactView
+            token={sharedToken}
+            theme={theme}
+            onNavigateHome={() => navigateTo("/")}
+          />
+        ) : isJourneyRoute && journeySession ? (
+          <ActiveJourney
+            session={journeySession}
+            theme={theme}
+            onSessionEnded={handleJourneyEnded}
+            onRecalculateRoute={() => navigateTo("/routes")}
+            onToast={showToast}
+          />
+        ) : isJourneyRoute ? (
+          <div className="page-container">
+            <div className="surface-card">
+              <EmptyState
+                icon={Compass}
+                title="No active journey"
+                description="Choose a route on Safe Routes and click Start Safe Journey to begin monitoring."
+                action={
+                  <Button variant="primary" size="sm" onClick={() => navigateTo("/routes")}>
+                    Go to Safe Routes
+                  </Button>
+                }
+              />
+            </div>
+          </div>
+        ) : isAdminRoute ? (
           <Suspense
             fallback={
               <div className="page-container">
@@ -1378,9 +1443,19 @@ export default function App({ clerkEnabled = false }) {
         )}
       </main>
 
-      {!isAdminRoute && (
+      {!isAdminRoute && !isJourneyRoute && !sharedToken && (
         <AppFooter onNavigate={navigateTo} onOpenReport={openReportModal} />
       )}
+
+      <JourneyModal
+        isOpen={Boolean(journeyModalRoute)}
+        onClose={() => setJourneyModalRoute(null)}
+        origin={origin}
+        destination={destination}
+        route={journeyModalRoute}
+        nightMode={nightMode}
+        onStartJourney={handleStartJourney}
+      />
 
       <ReportModal
         isOpen={reportModalOpen}

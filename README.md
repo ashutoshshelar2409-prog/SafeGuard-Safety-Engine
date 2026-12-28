@@ -558,3 +558,40 @@ Incoming reports are automatically screened for duplicates using:
 ---
 
 *SafeGuard is designed to complement human judgement, not replace it. All safety scores are contextual signals and should be interpreted alongside local knowledge and common sense.*
+
+---
+
+## Safe Journey Guardian (AI-Powered Journey Monitoring)
+
+Safe Journey Guardian extends SafeGuard routes with opt-in live journey monitoring, contextual AI risk scoring, route deviation checks, scheduled check-ins, revocable trusted-contact sharing, and confirmed Emergency SOS.
+
+### 4-Layer Hybrid AI Architecture
+1. **Layer 1 (Existing SafeGuard Engine)**: Reuses route `safety_score`, ~300 m segments, emergency proximity, and verified community reports.
+2. **Layer 2 (`src/services/journey_risk_service.py`)**: Deterministic `0–100` contextual risk score (`Low` 0–24, `Moderate` 25–49, `High` 50–74, `Critical` 75–100) avoiding double-counting:
+   - `base_route_exposure` (`0–50`), `night_segment_delta` (`0–12`), `deviation_delta` (`0–18`), `realtime_report_delta` (`0–10` only for reports verified after journey start), `behavioral_delta` (`0–10` stationary + overdue check-in), `staleness_delta` (`0–5`).
+3. **Layer 3 (Optional Gemini Explainer)**: When `GEMINI_API_KEY` is set, sends validated non-PII structured risk JSON only and validates JSON output; falls back deterministically if absent, invalid, or slow.
+4. **Layer 4 (`src/services/journey_deviation_service.py`)**: Configurable deviation threshold (`20–500 m`), poor GPS accuracy suppression (`> 100 m`), stationary detection, ETA delay, and destination geofence.
+
+### Journey Database Tables (`SqliteJourneyStore`)
+Dedicated tables inside `SAFEGUARD_DB_PATH` (`data/reports.db`): `journeys`, `journey_contacts`, `journey_locations`, `journey_checkins`, `journey_alerts`, and `journey_risk_assessments` with indexes on `journey_id`, timestamps, and `sharing_token_hash`. Raw owner tokens and sharing tokens are never stored — only SHA-256 hashes.
+
+### Journey API Endpoints (`/api/*`)
+| Method | Endpoint | Auth | Purpose |
+|:---:|:---|:---:|:---|
+| `POST` | `/api/journeys` | Consent required | Start journey; returns `owner_token` & `share_path` once |
+| `GET` | `/api/journeys/{id}` | `X-Journey-Token` | Active journey state, deviation, check-in, risk, alerts |
+| `POST` | `/api/journeys/{id}/location` | `X-Journey-Token` (60/min) | Submit GPS update and evaluate deviation & risk |
+| `GET` | `/api/journeys/{id}/risk` | `X-Journey-Token` | Recompute contextual risk assessment |
+| `POST` | `/api/journeys/{id}/check-in` | `X-Journey-Token` | Respond `safe`, `need_assistance`, or `sos` |
+| `POST` | `/api/journeys/{id}/sos` | `X-Journey-Token` (6/min) | Record confirmed SOS (`confirmed: true`) |
+| `POST` | `/api/journeys/{id}/complete` | `X-Journey-Token` | Complete journey, revoke sharing links, prune old GPS fixes |
+| `POST` | `/api/journeys/{id}/cancel` | `X-Journey-Token` | Cancel journey and immediately revoke sharing links |
+| `POST` | `/api/journeys/{id}/contacts/{contact_id}/revoke` | `X-Journey-Token` | Revoke a specific trusted contact link |
+| `POST` | `/api/journeys/{id}/simulate` | `X-Journey-Token` | Hackathon demo scenarios (`is_simulated=true`) |
+| `GET` | `/api/shared/journeys/{token}` | Hashed token | Read-only trusted-contact view (checks expiry & revocation) |
+
+### Known Limitations & Honesty Guarantees
+- Browser GPS tracking runs only while the browser tab remains open and cannot guarantee background tracking when closed or suspended.
+- External SMS/push delivery is not enabled by default; alerts record truthful `delivery_status` (`in_app_only`, `webhook_delivered`, `delivery_failed`, `no_contacts_configured`, or `simulated_not_sent`).
+- SafeGuard never contacts police or emergency services automatically; SOS provides a regional `tel:` link (`SAFEGUARD_EMERGENCY_NUMBER`, default `112`).
+- Local SQLite data is ephemeral on free hosting tiers without a persistent volume; use a mounted disk or PostgreSQL for multi-instance production.

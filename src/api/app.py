@@ -16,17 +16,20 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from src.api.auth import ApiError
 from src.api.routes_events import router as events_router
+from src.api.routes_journeys import router as journeys_router
 from src.api.routes_reports import router as reports_router
 from src.api.routes_routing import router as routing_router
 from src.processing.dataset_updater import DatasetUpdater
 from src.providers.routing_provider import RoutingProvider
 from src.services.community_service import CommunityReportService
 from src.services.event_bus import EventBus
+from src.services.journey_service import JourneyService
 from src.services.routing_service import RoutingService
 from src.services.safety_engine import SafetyEngine
 from src.services.safety_engine_adapter import SafetyEngineAdapter
 from src.services.scheduler_service import SafetyUpdateScheduler
 from src.storage.report_store import ReportStore
+from src.storage.sqlite_journey_store import SqliteJourneyStore
 from src.storage.sqlite_report_store import SqliteReportStore
 from src.utils.logging_config import configure_logging
 
@@ -66,6 +69,7 @@ def create_app(
     report_service: Optional[CommunityReportService] = None,
     routing_service: Optional[RoutingService] = None,
     routing_provider: Optional[RoutingProvider] = None,
+    journey_service: Optional[JourneyService] = None,
     data_dir: str = "data/raw",
     enable_scheduler: Optional[bool] = None,
 ) -> FastAPI:
@@ -124,13 +128,19 @@ def create_app(
     app.state.routing_service = routing_svc
     app.state.event_bus = event_bus
     app.state.scheduler = None
+    app.state.journey_service = journey_service or JourneyService(
+        store=SqliteJourneyStore(),
+        event_bus=event_bus,
+        verified_reports_provider=report_svc.export_verified_reports_for_safety_engine,
+        data_dir=data_dir,
+    )
 
     app.add_middleware(GZipMiddleware, minimum_size=500)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=_allowed_cors_origins(),
         allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
-        allow_headers=["Content-Type", "Authorization", "X-Admin-Key"],
+        allow_headers=["Content-Type", "Authorization", "X-Admin-Key", "X-Journey-Token"],
     )
 
     @app.middleware("http")
@@ -177,6 +187,8 @@ def create_app(
     for r in (routing_router, reports_router, events_router):
         app.include_router(r, prefix="/api")
         app.include_router(r)
+    # Safe Journey Guardian routes are versioned under /api only
+    app.include_router(journeys_router, prefix="/api")
 
     # Serve built React frontend (web/) if present
     web_root = os.path.abspath("web")
@@ -186,6 +198,9 @@ def create_app(
     @app.get("/routes/{subpath:path}", include_in_schema=False)
     @app.get("/community", include_in_schema=False)
     @app.get("/community/{subpath:path}", include_in_schema=False)
+    @app.get("/journey", include_in_schema=False)
+    @app.get("/journey/{subpath:path}", include_in_schema=False)
+    @app.get("/shared/journey/{subpath:path}", include_in_schema=False)
     @app.get("/admin", include_in_schema=False)
     @app.get("/admin/{subpath:path}", include_in_schema=False)
     def serve_spa(subpath: str = ""):

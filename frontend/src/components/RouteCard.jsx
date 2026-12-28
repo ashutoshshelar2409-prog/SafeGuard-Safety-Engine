@@ -7,6 +7,7 @@ import {
   Hospital,
   MapPin,
   Share2,
+  Shield,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
@@ -61,6 +62,7 @@ export default function RouteCard({
   theme = "light",
   onSelect,
   onShare,
+  onStartJourney,
 }) {
   const obs = route.street_observation || {};
   const label = obs.label || route.route_id;
@@ -225,15 +227,28 @@ export default function RouteCard({
       </details>
 
       <div className="route-card-actions" onClick={(e) => e.stopPropagation()}>
-        <Button
-          variant={isSelected ? "secondary" : "primary"}
-          size="sm"
-          onClick={() => onSelect && onSelect(route.route_id)}
-          aria-pressed={isSelected}
-        >
-          {isSelected && <Check size={14} aria-hidden="true" />}
-          <span>{isSelected ? "Selected route" : "Choose this route"}</span>
-        </Button>
+        <div className="route-card-actions-left">
+          <Button
+            variant={isSelected ? "secondary" : "primary"}
+            size="sm"
+            onClick={() => onSelect && onSelect(route.route_id)}
+            aria-pressed={isSelected}
+          >
+            {isSelected && <Check size={14} aria-hidden="true" />}
+            <span>{isSelected ? "Selected route" : "Choose this route"}</span>
+          </Button>
+
+          {onStartJourney && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => onStartJourney(route)}
+            >
+              <Shield size={14} aria-hidden="true" />
+              <span>Start Safe Journey</span>
+            </Button>
+          )}
+        </div>
 
         <Button
           variant="ghost"

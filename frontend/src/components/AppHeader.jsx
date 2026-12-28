@@ -29,6 +29,7 @@ export default function AppHeader({
   theme,
   onToggleTheme,
   clerkEnabled = false,
+  hasActiveJourney = false,
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -98,6 +99,15 @@ export default function AppHeader({
           <button type="button" className="nav-link nav-link-btn" onClick={handleHowItWorks}>
             How it works
           </button>
+          {hasActiveJourney && (
+            <a
+              href="/journey"
+              className={`nav-link nav-journey-active ${pathname.startsWith("/journey") ? "active" : ""}`}
+              onClick={(e) => handleNavClick(e, "/journey")}
+            >
+              Active Journey
+            </a>
+          )}
         </nav>
 
         {/* Desktop actions */}
@@ -175,6 +185,16 @@ export default function AppHeader({
               <Info size={17} aria-hidden="true" />
               <span>How it works</span>
             </button>
+            {hasActiveJourney && (
+              <a
+                href="/journey"
+                className={`mobile-nav-link ${pathname.startsWith("/journey") ? "active" : ""}`}
+                onClick={(e) => handleNavClick(e, "/journey")}
+              >
+                <Shield size={17} aria-hidden="true" />
+                <span>Active Journey</span>
+              </a>
+            )}
 
             <div className="mobile-nav-divider" />
 

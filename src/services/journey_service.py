@@ -10,6 +10,7 @@ simulation, and retention cleanup. Never logs precise coordinates.
 from datetime import datetime, timedelta, timezone
 import hmac
 import logging
+import threading
 from typing import Any, Callable, Dict, List, Optional
 from uuid import uuid4
 
@@ -72,6 +73,7 @@ class JourneyService:
         data_dir: str = "data/raw",
         llm_caller: Optional[LLMCaller] = None,
     ):
+        self._checkin_lock = threading.RLock()
         self.store = store or SqliteJourneyStore()
         self.alert_service = alert_service or JourneyAlertService()
         self.event_bus = event_bus
@@ -127,6 +129,24 @@ class JourneyService:
             raise JourneyExpiredError(f"Journey is no longer active (status: {journey['status']}).")
 
     def _evaluate_overdue_checkin(self, journey: Dict[str, Any], now: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
+        # Serialize evaluations from polling, GPS updates and the background monitor.
+        with self._checkin_lock:
+            return self._evaluate_overdue_checkin_locked(journey, now)
+
+    def evaluate_active_checkins(self, now: Optional[datetime] = None) -> None:
+        """Evaluate due check-ins even when the walker has closed the page."""
+        ref = now or _utc_now()
+        for journey_id in self.store.list_active_journey_ids():
+            try:
+                with self._checkin_lock:
+                    journey = self.store.get_journey(journey_id)
+                    if journey:
+                        journey = self._enforce_expiry(journey, ref)
+                        self._evaluate_overdue_checkin_locked(journey, ref)
+            except Exception:
+                logger.exception("Could not evaluate journey check-in %s", journey_id)
+
+    def _evaluate_overdue_checkin_locked(self, journey: Dict[str, Any], now: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
         if journey["status"] != JourneyStatus.ACTIVE.value:
             return self.store.get_latest_checkin(journey["id"])
         ref = now or _utc_now()

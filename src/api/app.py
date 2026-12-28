@@ -3,6 +3,7 @@ FastAPI Application Factory & Lifespan Configuration for Safora — SafeGuard Sa
 """
 
 from contextlib import asynccontextmanager
+import asyncio
 import logging
 import os
 from typing import Optional
@@ -113,9 +114,24 @@ def create_app(
             )
             app.state.scheduler = scheduler
             scheduler.start(run_immediately=False)
+        async def monitor_journey_checkins():
+            while True:
+                try:
+                    await asyncio.to_thread(app.state.journey_service.evaluate_active_checkins)
+                except Exception:
+                    logging.getLogger(__name__).exception("Journey check-in monitor failed")
+                await asyncio.sleep(15)
+
+        monitor = asyncio.create_task(monitor_journey_checkins()) if should_schedule else None
         try:
             yield
         finally:
+            if monitor is not None:
+                monitor.cancel()
+                try:
+                    await monitor
+                except asyncio.CancelledError:
+                    pass
             if scheduler is not None:
                 scheduler.stop()
 

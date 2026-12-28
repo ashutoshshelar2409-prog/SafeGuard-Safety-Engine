@@ -227,6 +227,14 @@ class SqliteJourneyStore:
             row = self._conn.execute("SELECT * FROM journeys WHERE id = ?", (journey_id,)).fetchone()
             return self._row_to_journey(row)
 
+    def list_active_journey_ids(self) -> List[str]:
+        """Return active journeys for periodic check-in evaluation."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id FROM journeys WHERE status = ?", (JourneyStatus.ACTIVE.value,)
+            ).fetchall()
+        return [row["id"] for row in rows]
+
     def get_journey(self, journey_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:
             row = self._conn.execute("SELECT * FROM journeys WHERE id = ?", (journey_id,)).fetchone()

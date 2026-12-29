@@ -141,7 +141,7 @@ class TestRoutingProvider(unittest.TestCase):
     @patch("urllib.request.urlopen")
     def test_osrm_detour_waypoints_produce_three_to_five_routes(self, mock_urlopen):
         """When direct OSRM returns only 1 route, detour waypoints yield 3-5 distinct routes."""
-        def fake_urlopen(req, timeout=10):
+        def fake_urlopen(req, timeout=10, **_kwargs):
             url = req.full_url
             # Extract via-point or direct signature to return distinct geometries
             if url.count(";") == 2:

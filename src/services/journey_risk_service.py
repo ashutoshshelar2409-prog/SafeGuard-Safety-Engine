@@ -23,6 +23,8 @@ from typing import Any, Callable, Dict, List, Optional
 import urllib.error
 import urllib.request
 
+from src.utils.http_ssl import get_ssl_context
+
 from src.models.journey import RiskLevel
 from src.processing.route_processing import haversine_distance
 
@@ -164,7 +166,7 @@ def _default_gemini_caller(structured_summary: Dict[str, Any]) -> Optional[Dict[
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=4.5) as resp:
+        with urllib.request.urlopen(req, timeout=4.5, context=get_ssl_context()) as resp:
             raw = json.loads(resp.read().decode("utf-8"))
         text = raw["candidates"][0]["content"]["parts"][0]["text"]
         parsed = json.loads(text)

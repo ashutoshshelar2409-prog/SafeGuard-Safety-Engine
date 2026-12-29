@@ -13,6 +13,8 @@ from typing import Any, Callable, Dict, Optional
 import urllib.error
 import urllib.request
 
+from src.utils.http_ssl import get_ssl_context
+
 logger = logging.getLogger(__name__)
 
 WebhookSender = Callable[[str, Dict[str, Any]], bool]
@@ -39,7 +41,7 @@ class JourneyAlertService:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=4.0) as resp:
+            with urllib.request.urlopen(req, timeout=4.0, context=get_ssl_context()) as resp:
                 return 200 <= resp.status < 300
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             logger.warning("Alert webhook delivery failed: %s", type(exc).__name__)

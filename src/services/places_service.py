@@ -11,6 +11,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+from src.utils.http_ssl import get_ssl_context
 from typing import Any, Dict, List, Tuple
 
 logger = logging.getLogger(__name__)
@@ -275,7 +277,7 @@ def search_places(query: str, limit: int = 6, allow_remote: bool = True) -> List
             photon_url,
             headers={"User-Agent": "SafeGuard-Safety-Engine/2.0", "Accept": "application/json"},
         )
-        with urllib.request.urlopen(req, timeout=1.2) as resp:
+        with urllib.request.urlopen(req, timeout=1.2, context=get_ssl_context()) as resp:
             raw_photon = json.loads(resp.read().decode("utf-8"))
         for feat in raw_photon.get("features", []):
             props = feat.get("properties") or {}
@@ -306,7 +308,7 @@ def search_places(query: str, limit: int = 6, allow_remote: bool = True) -> List
                 url,
                 headers={"User-Agent": "SafeGuard-Safety-Engine/2.0", "Accept": "application/json"},
             )
-            with urllib.request.urlopen(req, timeout=1.5) as resp:
+            with urllib.request.urlopen(req, timeout=1.5, context=get_ssl_context()) as resp:
                 raw = json.loads(resp.read().decode("utf-8"))
             for item in raw:
                 display_name = str(item.get("display_name", ""))

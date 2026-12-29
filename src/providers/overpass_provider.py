@@ -17,6 +17,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+from src.utils.http_ssl import get_ssl_context
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -211,7 +213,7 @@ class OverpassProvider:
             },
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=get_ssl_context()) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
     def is_circuit_open(self) -> bool:

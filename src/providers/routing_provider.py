@@ -17,6 +17,7 @@ from typing import Any, List, Optional, Tuple
 
 from src.models.route import Route
 from src.models.route_request import Coordinate, RouteRequest
+from src.utils.http_ssl import get_ssl_context
 
 logger = logging.getLogger(__name__)
 
@@ -166,7 +167,11 @@ class OSRMProvider(RoutingProvider):
 
         req = urllib.request.Request(url, headers=headers)
         try:
-            with urllib.request.urlopen(req, timeout=timeout_override or self.timeout_seconds) as response:
+            with urllib.request.urlopen(
+                req,
+                timeout=timeout_override or self.timeout_seconds,
+                context=get_ssl_context(),
+            ) as response:
                 status_code = response.getcode()
                 if status_code != 200:
                     raise RoutingAPIError(f"OSRM returned HTTP status {status_code}")

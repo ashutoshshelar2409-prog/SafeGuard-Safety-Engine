@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import L from "leaflet";
-import { ArrowLeft, FlaskConical, RefreshCw, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Phone, RefreshCw, ShieldCheck } from "lucide-react";
 import { STREET_TILES, popup } from "../mapPresentation";
 import { formatRelativeAge } from "../safetyColors";
 import { fetchSharedJourney } from "../services/journeyApi";
@@ -61,7 +61,7 @@ function SharedMap({ routeCoords = [], latestLocation = null, destination = null
       L.circleMarker(ll, { radius: 9, color: "#fff", weight: 3, fillColor: "#1a73e8", fillOpacity: 1 })
         .bindPopup(
           popup(
-            latestLocation.is_simulated ? "Simulated location" : "Last known location",
+            "Last known location",
             `Updated ${formatRelativeAge(latestLocation.recorded_at)}`
           )
         )
@@ -142,6 +142,10 @@ export default function TrustedContactView({ token, theme = "light", onNavigateH
           </p>
         </div>
         <div className="admin-top-actions">
+          <a href={`tel:${data.emergency_number || "112"}`} className="btn btn-danger btn-sm">
+            <Phone size={14} aria-hidden="true" />
+            Call {data.emergency_number || "112"}
+          </a>
           <Button variant="secondary" size="sm" onClick={load}>
             <RefreshCw size={14} aria-hidden="true" />
             Refresh
@@ -152,15 +156,6 @@ export default function TrustedContactView({ token, theme = "light", onNavigateH
           </Button>
         </div>
       </div>
-
-      {data.is_simulated && (
-        <div className="alert-banner warning" role="status">
-          <FlaskConical size={17} aria-hidden="true" />
-          <div>
-            <strong>SIMULATED / DEMO JOURNEY:</strong> Coordinates and alerts shown here are synthetic demonstration data.
-          </div>
-        </div>
-      )}
 
       <div className="jrn-grid">
         <div className="jrn-main-col">
@@ -194,7 +189,7 @@ export default function TrustedContactView({ token, theme = "light", onNavigateH
                 {data.alerts.map((a) => (
                   <li key={a.id} className="activity-item">
                     <span className={`status-pill ${a.severity === "critical" ? "duplicate" : a.severity === "info" ? "verified" : "pending"}`}>
-                      {a.is_simulated ? `SIM · ${a.alert_type}` : a.alert_type}
+                      {a.alert_type}
                     </span>
                     <span className="activity-summary">{a.message}</span>
                     <span className="hint">{formatRelativeAge(a.created_at)}</span>

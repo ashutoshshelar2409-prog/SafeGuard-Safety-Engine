@@ -21,7 +21,6 @@ from src.models.journey import (
     JourneyStatus,
     LocationUpdateRequest,
     SOSRequest,
-    SimulateEventRequest,
     generate_secure_token,
     hash_token,
 )
@@ -157,7 +156,7 @@ class JourneyService:
         grace_dt = _parse_iso(checkin.get("grace_until"))
         if grace_dt and ref >= grace_dt:
             updated = self.store.update_checkin(checkin["id"], status=CheckInStatus.MISSED)
-            contacts = [c for c in self.store.list_contacts(journey["id"], include_details=False) if c["is_active"]]
+            contacts = [c for c in self.store.list_contacts(journey["id"], include_details=True) if c["is_active"]]
             latest_loc = self.store.get_latest_location(journey["id"])
             msg = (
                 "A scheduled check-in remained unanswered after the grace period. "
@@ -169,7 +168,8 @@ class JourneyService:
                 severity="moderate",
                 message=msg,
                 has_contacts=bool(contacts),
-                is_simulated=journey["is_simulated"],
+                contacts=contacts,
+                traveler_label=journey.get("origin", {}).get("name"),
                 latest_location=latest_loc,
             )
             self.store.add_alert(
@@ -178,7 +178,7 @@ class JourneyService:
                 severity="moderate",
                 message=msg,
                 delivery_status=delivery,
-                is_simulated=journey["is_simulated"],
+                is_simulated=False,
             )
             self._publish_privacy_safe_event(journey["id"], "missed_checkin", journey["status"])
             return updated
@@ -347,14 +347,14 @@ class JourneyService:
                 for a in recent_alerts
             )
             if not already_alerted:
-                contacts = [c for c in self.store.list_contacts(journey_id, include_details=False) if c["is_active"]]
+                contacts = [c for c in self.store.list_contacts(journey_id, include_details=True) if c["is_active"]]
                 delivery = self.alert_service.deliver_alert(
                     journey_id=journey_id,
                     alert_type="route_deviation",
                     severity="moderate",
                     message=deviation["prompt_message"] or "Route deviation detected.",
                     has_contacts=bool(contacts),
-                    is_simulated=saved_loc["is_simulated"],
+                    contacts=contacts,
                     latest_location=saved_loc,
                 )
                 self.store.add_alert(
@@ -363,7 +363,7 @@ class JourneyService:
                     severity="moderate",
                     message=deviation["prompt_message"] or "Route deviation detected.",
                     delivery_status=delivery,
-                    is_simulated=saved_loc["is_simulated"],
+                    is_simulated=False,
                     created_at=ref.isoformat(),
                 )
 
@@ -475,7 +475,7 @@ class JourneyService:
 
         alert = None
         if chosen_status in (CheckInStatus.NEED_ASSISTANCE, CheckInStatus.SOS):
-            contacts = [c for c in self.store.list_contacts(journey_id, include_details=False) if c["is_active"]]
+            contacts = [c for c in self.store.list_contacts(journey_id, include_details=True) if c["is_active"]]
             latest_loc = self.store.get_latest_location(journey_id)
             a_type = "sos" if chosen_status == CheckInStatus.SOS else "assistance_requested"
             sev = "critical" if chosen_status == CheckInStatus.SOS else "high"
@@ -490,7 +490,7 @@ class JourneyService:
                 severity=sev,
                 message=msg,
                 has_contacts=bool(contacts),
-                is_simulated=journey["is_simulated"],
+                contacts=contacts,
                 latest_location=latest_loc,
             )
             alert = self.store.add_alert(
@@ -499,7 +499,7 @@ class JourneyService:
                 severity=sev,
                 message=msg,
                 delivery_status=delivery,
-                is_simulated=journey["is_simulated"],
+                is_simulated=False,
                 created_at=ref.isoformat(),
             )
 
@@ -538,8 +538,7 @@ class JourneyService:
                 recorded_at=ref.isoformat(),
             )
 
-        contacts = [c for c in self.store.list_contacts(journey_id, include_details=False) if c["is_active"]]
-        sim = req.is_simulated or journey["is_simulated"]
+        contacts = [c for c in self.store.list_contacts(journey_id, include_details=True) if c["is_active"]]
         msg = req.note.strip() if req.note and req.note.strip() else "Traveler activated Emergency SOS."
         delivery = self.alert_service.deliver_alert(
             journey_id=journey_id,
@@ -547,7 +546,7 @@ class JourneyService:
             severity="critical",
             message=msg,
             has_contacts=bool(contacts),
-            is_simulated=sim,
+            contacts=contacts,
             latest_location=latest_loc,
         )
         alert = self.store.add_alert(
@@ -556,10 +555,10 @@ class JourneyService:
             severity="critical",
             message=msg,
             delivery_status=delivery,
-            is_simulated=sim,
+            is_simulated=False,
             created_at=ref.isoformat(),
         )
-        logger.warning("SOS alert recorded for journey %s (delivery=%s, simulated=%s)", journey_id, delivery, sim)
+        logger.warning("SOS alert recorded for journey %s (delivery=%s)", journey_id, delivery)
         self._publish_privacy_safe_event(journey_id, "sos", journey["status"])
         return {
             "alert": alert,
@@ -571,14 +570,14 @@ class JourneyService:
     def complete_journey(self, journey_id: str, owner_token: str, reason: str = "arrived") -> Dict[str, Any]:
         ref = _utc_now()
         journey = self._require_owner(journey_id, owner_token)
-        contacts = [c for c in self.store.list_contacts(journey_id, include_details=False) if c["is_active"]]
+        contacts = [c for c in self.store.list_contacts(journey_id, include_details=True) if c["is_active"]]
         delivery = self.alert_service.deliver_alert(
             journey_id=journey_id,
             alert_type="journey_completed",
             severity="info",
             message=f"Journey completed ({reason}). Location sharing has ended.",
             has_contacts=bool(contacts),
-            is_simulated=journey["is_simulated"],
+            contacts=contacts,
             latest_location=None,
         )
         self.store.add_alert(
@@ -587,7 +586,7 @@ class JourneyService:
             severity="info",
             message=f"Journey completed ({reason}). Sharing link revoked.",
             delivery_status=delivery,
-            is_simulated=journey["is_simulated"],
+            is_simulated=False,
             created_at=ref.isoformat(),
         )
         updated = self.store.update_journey_status(journey_id, JourneyStatus.COMPLETED, completed_at=ref.isoformat())
@@ -613,104 +612,6 @@ class JourneyService:
             raise JourneyNotFoundError("Trusted contact not found for this journey.")
         return {"revoked": True, "contacts": self.store.list_contacts(journey_id)}
 
-    def simulate_event(
-        self,
-        journey_id: str,
-        owner_token: str,
-        req: SimulateEventRequest,
-        now: Optional[datetime] = None,
-    ) -> Dict[str, Any]:
-        """Controlled hackathon demo helper. Always tags records as `is_simulated=True`."""
-        ref = now or _utc_now()
-        journey = self._require_owner(journey_id, owner_token)
-        self._require_active(journey)
-        coords = journey["selected_route"]["coordinates"]
-        mid = coords[len(coords) // 2]
-
-        if req.scenario == "on_route":
-            return self.record_location(
-                journey_id,
-                owner_token,
-                LocationUpdateRequest(
-                    latitude=float(mid["latitude"]),
-                    longitude=float(mid["longitude"]),
-                    accuracy=12.0,
-                    is_simulated=True,
-                ),
-                now=ref,
-            )
-
-        if req.scenario == "deviation":
-            import math
-            mid_idx = len(coords) // 2
-            p_prev = coords[max(0, mid_idx - 1)]
-            p_next = coords[min(len(coords) - 1, mid_idx + 1)]
-            dlat = float(p_next["latitude"]) - float(p_prev["latitude"])
-            dlon = float(p_next["longitude"]) - float(p_prev["longitude"])
-            norm = math.hypot(dlat, dlon) or 1.0
-            # Perpendicular normal vector so deviation always moves sideways off any route bearing
-            perp_lat, perp_lon = -dlon / norm, dlat / norm
-            offset_deg = (max(journey["deviation_threshold_m"], 80.0) + 120.0) / 111_000.0
-            cos_lat = max(0.2, math.cos(math.radians(float(mid["latitude"]))))
-            return self.record_location(
-                journey_id,
-                owner_token,
-                LocationUpdateRequest(
-                    latitude=round(float(mid["latitude"]) + perp_lat * offset_deg, 6),
-                    longitude=round(float(mid["longitude"]) + (perp_lon * offset_deg) / cos_lat, 6),
-                    accuracy=12.0,
-                    is_simulated=True,
-                ),
-                now=ref,
-            )
-
-        if req.scenario == "stationary":
-            earlier = ref - timedelta(minutes=7)
-            self.store.record_location(
-                journey_id=journey_id,
-                latitude=float(mid["latitude"]),
-                longitude=float(mid["longitude"]),
-                accuracy=10.0,
-                is_simulated=True,
-                recorded_at=earlier.isoformat(),
-            )
-            return self.record_location(
-                journey_id,
-                owner_token,
-                LocationUpdateRequest(
-                    latitude=float(mid["latitude"]),
-                    longitude=float(mid["longitude"]),
-                    accuracy=10.0,
-                    is_simulated=True,
-                ),
-                now=ref,
-            )
-
-        if req.scenario == "overdue_checkin":
-            current = self.store.get_latest_checkin(journey_id)
-            past_due = (ref - timedelta(minutes=5)).isoformat()
-            past_grace = (ref - timedelta(minutes=1)).isoformat()
-            if current:
-                self.store.update_checkin(current["id"], status=CheckInStatus.PENDING, due_at=past_due, grace_until=past_grace)
-            else:
-                self.store.create_checkin(journey_id=journey_id, due_at=past_due, grace_until=past_grace)
-            checkin = self._evaluate_overdue_checkin(journey, now=ref)
-            return {"latest_checkin": checkin, "alerts": self.store.list_alerts(journey_id), "is_simulated": True}
-
-        # arrival
-        dest = journey["destination"]
-        return self.record_location(
-            journey_id,
-            owner_token,
-            LocationUpdateRequest(
-                latitude=float(dest["latitude"]),
-                longitude=float(dest["longitude"]),
-                accuracy=10.0,
-                is_simulated=True,
-            ),
-            now=ref,
-        )
-
     def get_shared_journey(self, raw_sharing_token: str, now: Optional[datetime] = None) -> Dict[str, Any]:
         """Privacy-scoped read-only view for a trusted contact via hashed token."""
         if not raw_sharing_token or len(raw_sharing_token) < 16:
@@ -735,7 +636,6 @@ class JourneyService:
 
         return {
             "status": journey["status"],
-            "is_simulated": journey["is_simulated"],
             "contact_name": contact["contact_name"],
             "origin": journey["origin"],
             "destination": journey["destination"],
@@ -752,4 +652,5 @@ class JourneyService:
             "checkin_status": checkin,
             "latest_risk": self.store.get_latest_risk(journey["id"]),
             "alerts": self.store.list_alerts(journey["id"], limit=15),
+            "emergency_number": get_emergency_number(),
         }

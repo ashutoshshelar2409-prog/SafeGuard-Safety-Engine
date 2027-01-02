@@ -13,7 +13,7 @@ def test_background_monitor_marks_missed_once(tmp_path):
     destination = {"latitude": 12.98, "longitude": 77.60}
     request = CreateJourneyRequest(
         origin=point, destination=destination, consent_given=True,
-        is_simulated=True, checkin_interval_minutes=1, grace_period_seconds=30,
+        checkin_interval_minutes=1, grace_period_seconds=30,
         selected_route={"route_id": "test", "duration_minutes": 10,
                         "coordinates": [point, destination]},
     )
@@ -26,4 +26,4 @@ def test_background_monitor_marks_missed_once(tmp_path):
     assert store.get_latest_checkin(jid)["status"] == "missed"
     alerts = store.list_alerts(jid)
     assert len(alerts) == 1
-    assert alerts[0]["delivery_status"] == "simulated_not_sent"
+    assert alerts[0]["delivery_status"] == "no_contacts_configured"

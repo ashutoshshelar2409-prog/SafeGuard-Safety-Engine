@@ -75,12 +75,12 @@ def _make_payload(**overrides):
     return base
 
 
-def _make_client(tmp_path, webhook_sender=None, llm_caller=None):
+def _make_client(tmp_path, webhook_sender=None, email_sender=None, llm_caller=None):
     db_path = str(tmp_path / "journey_test.db")
     j_store = SqliteJourneyStore(db_path=db_path)
     j_svc = JourneyService(
         store=j_store,
-        alert_service=JourneyAlertService(webhook_sender=webhook_sender),
+        alert_service=JourneyAlertService(webhook_sender=webhook_sender, email_sender=email_sender),
         llm_caller=llm_caller or (lambda _data: None),
     )
     app = create_app(
@@ -276,12 +276,30 @@ def test_ai_risk_levels_sparse_stale_and_llm_fallback():
 
 
 def test_checkin_missed_grace_period_and_sos_delivery_states(tmp_path):
-    # Test webhook success & failure honestly
-    delivered_flag = {"ok": True}
-    client, svc, store = _make_client(tmp_path, webhook_sender=lambda _u, _p: delivered_flag["ok"])
+    # Test email & webhook success/failure honestly (no demo simulate route)
+    delivered_flag = {"webhook": True, "email": True}
+    sent_emails = []
+
+    def fake_email(recipients, subject, body):
+        sent_emails.append((recipients, subject, body))
+        return delivered_flag["email"]
+
+    client, svc, store = _make_client(
+        tmp_path,
+        webhook_sender=lambda _u, _p: delivered_flag["webhook"],
+        email_sender=fake_email,
+    )
 
     created = client.post("/api/journeys", json=_make_payload()).json()
     jid, token = created["journey"]["id"], created["owner_token"]
+
+    # Demo simulation endpoint must no longer exist
+    sim_gone = client.post(
+        f"/api/journeys/{jid}/simulate",
+        json={"scenario": "overdue_checkin"},
+        headers={"X-Journey-Token": token},
+    )
+    assert sim_gone.status_code in (404, 405)
 
     # Safe check-in
     chk = client.post(
@@ -292,15 +310,13 @@ def test_checkin_missed_grace_period_and_sos_delivery_states(tmp_path):
     assert chk.status_code == 200
     assert chk.json()["responded_checkin"]["status"] == "safe"
 
-    # Missed check-in after grace period
-    sim_missed = client.post(
-        f"/api/journeys/{jid}/simulate",
-        json={"scenario": "overdue_checkin"},
-        headers={"X-Journey-Token": token},
-    )
-    assert sim_missed.status_code == 200
-    assert sim_missed.json()["latest_checkin"]["status"] == "missed"
-    assert any(a["alert_type"] == "missed_checkin" for a in sim_missed.json()["alerts"])
+    # Real missed check-in escalation past grace period via background monitor
+    future = datetime.now(timezone.utc) + timedelta(minutes=20)
+    svc.evaluate_active_checkins(now=future)
+    state = client.get(f"/api/journeys/{jid}", headers={"X-Journey-Token": token}).json()
+    assert state["latest_checkin"]["status"] == "missed"
+    assert any(a["alert_type"] == "missed_checkin" for a in state["alerts"])
+    assert sent_emails and "priya@example.com" in sent_emails[0][0]
 
     # SOS without explicit confirmation rejected
     unconfirmed = client.post(
@@ -310,32 +326,51 @@ def test_checkin_missed_grace_period_and_sos_delivery_states(tmp_path):
     )
     assert unconfirmed.status_code == 400
 
-    # SOS with webhook configured -> webhook_delivered
-    with patch.dict(os.environ, {"SAFEGUARD_ALERT_WEBHOOK_URL": "https://example.invalid/hook"}):
-        delivered_flag["ok"] = True
-        sos_ok = client.post(
+    # Email-only delivery
+    with patch.dict(os.environ, {"SAFEGUARD_ALERT_WEBHOOK_URL": ""}):
+        delivered_flag["email"] = True
+        sos_email = client.post(
             f"/api/journeys/{jid}/sos",
             json={"confirmed": True, "note": "Need help"},
             headers={"X-Journey-Token": token},
         )
-        assert sos_ok.status_code == 200
-        assert sos_ok.json()["delivery_status"] == "webhook_delivered"
-        assert sos_ok.json()["emergency_services_contacted"] is False
+        assert sos_email.status_code == 200
+        assert sos_email.json()["delivery_status"] == "email_delivered"
+        assert sos_email.json()["emergency_services_contacted"] is False
 
-        # Webhook failure -> delivery_failed
-        delivered_flag["ok"] = False
+    # Email + webhook delivery & failure states
+    with patch.dict(os.environ, {"SAFEGUARD_ALERT_WEBHOOK_URL": "https://example.invalid/hook"}):
+        delivered_flag["email"] = True
+        delivered_flag["webhook"] = True
+        sos_both = client.post(
+            f"/api/journeys/{jid}/sos",
+            json={"confirmed": True, "note": "Need help"},
+            headers={"X-Journey-Token": token},
+        )
+        assert sos_both.json()["delivery_status"] == "email_and_webhook_delivered"
+
+        delivered_flag["email"] = False
+        delivered_flag["webhook"] = True
+        sos_hook = client.post(
+            f"/api/journeys/{jid}/sos",
+            json={"confirmed": True, "note": "Hook fallback"},
+            headers={"X-Journey-Token": token},
+        )
+        assert sos_hook.json()["delivery_status"] == "webhook_delivered"
+
+        delivered_flag["email"] = False
+        delivered_flag["webhook"] = False
         sos_fail = client.post(
             f"/api/journeys/{jid}/sos",
             json={"confirmed": True, "note": "Retry alert"},
             headers={"X-Journey-Token": token},
         )
-        assert sos_fail.status_code == 200
         assert sos_fail.json()["delivery_status"] == "delivery_failed"
 
 
-def test_shared_token_privacy_revocation_and_simulation_flag(tmp_path):
+def test_shared_token_privacy_revocation_and_emergency_number(tmp_path):
     client, _svc, _store = _make_client(tmp_path)
-    created = client.post("/api/journeys", json=_make_payload(is_simulated=True)).json()
+    created = client.post("/api/journeys", json=_make_payload()).json()
     jid, token = created["journey"]["id"], created["owner_token"]
     share_token = created["sharing_token"]
     contact_id = created["contacts"][0]["id"]
@@ -343,23 +378,23 @@ def test_shared_token_privacy_revocation_and_simulation_flag(tmp_path):
     # Invalid token denied
     assert client.get("/api/shared/journeys/invalid_token_value_123456").status_code == 403
 
-    # Valid token returns scoped public fields only
+    # Valid token returns scoped public fields + emergency call number only
     shared = client.get(f"/api/shared/journeys/{share_token}")
     assert shared.status_code == 200
     body = shared.json()["shared_journey"]
-    assert body["is_simulated"] is True
+    assert body["emergency_number"]
+    assert "is_simulated" not in body
     assert "owner_token_hash" not in body
     assert "sharing_token_hash" not in body
 
-    # Simulation tags locations as simulated and always deviates perpendicularly off route
-    sim_dev = client.post(
-        f"/api/journeys/{jid}/simulate",
-        json={"scenario": "deviation"},
+    # Real GPS deviation update records alert cleanly
+    dev_loc = client.post(
+        f"/api/journeys/{jid}/location",
+        json={"latitude": 12.9770, "longitude": 77.5920, "accuracy": 12.0, "is_simulated": False},
         headers={"X-Journey-Token": token},
     )
-    assert sim_dev.status_code == 200
-    assert sim_dev.json()["location"]["is_simulated"] is True
-    assert sim_dev.json()["deviation"]["is_deviated"] is True
+    assert dev_loc.status_code == 200
+    assert dev_loc.json()["deviation"]["is_deviated"] is True
 
     # Manual contact revocation
     rev = client.post(

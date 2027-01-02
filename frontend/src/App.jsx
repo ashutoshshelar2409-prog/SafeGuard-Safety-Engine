@@ -225,6 +225,24 @@ const isCurrentlyNight = () => {
   return hour >= 18 || hour < 6;
 };
 
+const approxDistanceKm = (a, b) => {
+  if (!a || !b) return Infinity;
+  const lat1 = Number(a.latitude);
+  const lon1 = Number(a.longitude);
+  const lat2 = Number(b.latitude);
+  const lon2 = Number(b.longitude);
+  if (![lat1, lon1, lat2, lon2].every(Number.isFinite)) return Infinity;
+  const rad = Math.PI / 180;
+  const dLat = (lat2 - lat1) * rad;
+  const dLon = (lon2 - lon1) * rad;
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLon / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(Math.max(0, 1 - h)));
+};
+
+const MAX_AUTO_DEST_KM = 25;
+
 const SAFETY_FACTORS = [
   {
     icon: Lightbulb,
@@ -307,6 +325,8 @@ export default function App({ clerkEnabled = false, auth = DEFAULT_AUTH }) {
   const [origin, setOrigin] = useState(null);
   const [destination, setDestination] = useState(null);
   const userEditedOriginRef = useRef(false);
+  const autoFilledDestRef = useRef(false);
+  const liveGpsRef = useRef(null);
 
   const [recentRoutes, setRecentRoutes] = useState(() => {
     try {
@@ -547,9 +567,20 @@ export default function App({ clerkEnabled = false, auth = DEFAULT_AUTH }) {
       const list = presetRes.presets || [];
       setPresets(list);
       if (list.length > 0) {
-        const first = list[0];
-        if (!userEditedOriginRef.current) setOrigin((curr) => curr || first.origin);
-        setDestination((curr) => curr || first.destination);
+        const gps = liveGpsRef.current;
+        const nearbyPreset = gps
+          ? list.find((p) => approxDistanceKm(gps, p.destination) <= MAX_AUTO_DEST_KM)
+          : list[0];
+        if (nearbyPreset) {
+          if (!userEditedOriginRef.current && !gps) {
+            setOrigin((curr) => curr || nearbyPreset.origin);
+          }
+          setDestination((curr) => {
+            if (curr) return curr;
+            autoFilledDestRef.current = true;
+            return nearbyPreset.destination;
+          });
+        }
       }
     })();
     return () => {
@@ -601,6 +632,7 @@ export default function App({ clerkEnabled = false, auth = DEFAULT_AUTH }) {
   }, [isAdminRoute, refreshReports]);
 
   const handleLocationDetected = useCallback((coords) => {
+    liveGpsRef.current = coords;
     setLiveGps(coords);
     if (!userEditedOriginRef.current) {
       setOrigin({
@@ -610,6 +642,13 @@ export default function App({ clerkEnabled = false, auth = DEFAULT_AUTH }) {
         latitude: coords.latitude,
         longitude: coords.longitude,
         isLiveGps: true,
+      });
+      setDestination((curr) => {
+        if (curr && autoFilledDestRef.current && approxDistanceKm(coords, curr) > MAX_AUTO_DEST_KM) {
+          autoFilledDestRef.current = false;
+          return null;
+        }
+        return curr;
       });
     }
   }, []);
@@ -637,7 +676,11 @@ export default function App({ clerkEnabled = false, auth = DEFAULT_AUTH }) {
   const invalidatePlace = (setPlace, isOrigin = false) => {
     routeAbortRef.current?.abort();
     ++routeRequestId.current;
-    if (isOrigin) userEditedOriginRef.current = true;
+    if (isOrigin) {
+      userEditedOriginRef.current = true;
+    } else {
+      autoFilledDestRef.current = false;
+    }
     setPlace(null);
     setActivePresetId(null);
     setRoutes([]);
@@ -648,6 +691,7 @@ export default function App({ clerkEnabled = false, auth = DEFAULT_AUTH }) {
 
   const handleSelectPreset = (preset) => {
     userEditedOriginRef.current = true;
+    autoFilledDestRef.current = false;
     setActivePresetId(preset.id);
     setOrigin(preset.origin);
     setDestination(preset.destination);
@@ -663,6 +707,7 @@ export default function App({ clerkEnabled = false, auth = DEFAULT_AUTH }) {
   };
 
   const handleDestinationSelect = (place) => {
+    autoFilledDestRef.current = false;
     setActivePresetId(null);
     setDestination(place);
   };
@@ -670,6 +715,7 @@ export default function App({ clerkEnabled = false, auth = DEFAULT_AUTH }) {
   const handleSwapEndpoints = () => {
     if (!origin && !destination) return;
     userEditedOriginRef.current = true;
+    autoFilledDestRef.current = false;
     const prevOrig = origin;
     const prevDest = destination;
     setOrigin(prevDest);

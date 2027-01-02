@@ -20,7 +20,6 @@ export default function JourneyModal({
   const [customInterval, setCustomInterval] = useState("7");
   const [deviationThreshold, setDeviationThreshold] = useState(80);
   const [consentGiven, setConsentGiven] = useState(false);
-  const [isSimulated, setIsSimulated] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
@@ -29,10 +28,26 @@ export default function JourneyModal({
   const effectiveInterval =
     intervalChoice === "custom" ? Math.max(1, Math.min(120, Number(customInterval) || 10)) : Number(intervalChoice);
 
+  const routeDurationMin = Number(route?.duration_minutes || 0);
+  const routeDistanceKm = Number(route?.distance_km || 0);
+  const exceedsDurationLimit = routeDurationMin > 1440;
+  const exceedsDistanceLimit = routeDistanceKm > 500;
+  const routeTooLong = exceedsDurationLimit || exceedsDistanceLimit;
+  const routeLimitMessage = exceedsDurationLimit
+    ? `This route takes ${formatReadableDuration(routeDurationMin)}, which exceeds Safe Journey Guardian's 24-hour (1,440 min) monitoring limit. Please choose a shorter local route.`
+    : exceedsDistanceLimit
+      ? `This route is ${routeDistanceKm.toFixed(1)} km, which exceeds Safe Journey Guardian's 500 km monitoring limit. Please choose a shorter local route.`
+      : "";
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (submitting || !route) return;
     setError("");
+
+    if (routeTooLong) {
+      setError(routeLimitMessage);
+      return;
+    }
 
     if (!consentGiven) {
       setError("Please confirm location-tracking consent before starting.");
@@ -80,7 +95,7 @@ export default function JourneyModal({
         deviation_threshold_m: Number(deviationThreshold),
         night_mode: Boolean(nightMode),
         consent_given: true,
-        is_simulated: Boolean(isSimulated),
+        is_simulated: false,
       };
       await onStartJourney(payload);
       onClose();
@@ -148,10 +163,13 @@ export default function JourneyModal({
                 id="jrn-contact-details"
                 type="text"
                 maxLength={160}
-                placeholder="e.g. priya@example.com"
+                placeholder="+91 98765 43210 or name@example.com"
                 value={contactDetails}
                 onChange={(e) => setContactDetails(e.target.value)}
               />
+              <span className="hint">
+                Phone enables one-tap call &amp; SMS; email enables direct mail and server alerts when SMTP is set.
+              </span>
             </div>
           </div>
 
@@ -228,22 +246,19 @@ export default function JourneyModal({
             </span>
           </label>
 
-          <label className="consent-check hint">
-            <input
-              type="checkbox"
-              checked={isSimulated}
-              onChange={(e) => setIsSimulated(e.target.checked)}
-            />
-            <span>Enable hackathon demo / simulation mode (clearly marked SIMULATED; sends no real external alerts).</span>
-          </label>
+          {routeTooLong && (
+            <div className="form-error-banner" role="alert">
+              {routeLimitMessage}
+            </div>
+          )}
 
-          {error && <div className="form-error-banner" role="alert">{error}</div>}
+          {error && !routeTooLong && <div className="form-error-banner" role="alert">{error}</div>}
 
           <div className="dialog-footer">
             <Button variant="secondary" onClick={onClose} disabled={submitting}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary" disabled={submitting}>
+            <Button type="submit" variant="primary" disabled={submitting || routeTooLong}>
               {submitting ? "Starting..." : "Start Safe Journey"}
             </Button>
           </div>

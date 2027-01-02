@@ -20,7 +20,6 @@ from src.models.journey import (
     CreateJourneyRequest,
     LocationUpdateRequest,
     SOSRequest,
-    SimulateEventRequest,
 )
 from src.services.journey_service import (
     JourneyAuthError,
@@ -154,16 +153,6 @@ def cancel_journey(journey_id: str, request: Request):
 def revoke_contact(journey_id: str, contact_id: str, request: Request):
     try:
         result = _journey_service(request).revoke_contact(journey_id, _owner_token(request), contact_id)
-        return {"status": "success", **result}
-    except (JourneyNotFoundError, JourneyAuthError, JourneyExpiredError, ValueError) as exc:
-        raise _map_journey_error(exc)
-
-
-@router.post("/journeys/{journey_id}/simulate")
-def simulate_event(journey_id: str, payload: SimulateEventRequest, request: Request):
-    """Explicit hackathon demo simulation endpoint (always tags records `is_simulated=True`)."""
-    try:
-        result = _journey_service(request).simulate_event(journey_id, _owner_token(request), payload)
         return {"status": "success", **result}
     except (JourneyNotFoundError, JourneyAuthError, JourneyExpiredError, ValueError) as exc:
         raise _map_journey_error(exc)

@@ -4,12 +4,15 @@ import {
   AlertTriangle,
   CheckCircle2,
   Copy,
-  FlaskConical,
   Link2Off,
+  Mail,
   MapPin,
+  MessageSquare,
   Pause,
+  Phone,
   Play,
   RefreshCw,
+  Share2,
   ShieldCheck,
   WifiOff,
   XCircle,
@@ -22,10 +25,15 @@ import {
   fetchJourneyState,
   postJourneyLocation,
   revokeJourneyContact,
-  simulateJourneyScenario,
   submitJourneyCheckIn,
   triggerJourneySOS,
 } from "../services/journeyApi";
+import {
+  buildJourneyMessage,
+  buildMailtoHref,
+  buildSmsHref,
+  parseContactAction,
+} from "../utils/contactLinks";
 import JourneyCheckIn from "./JourneyCheckIn";
 import JourneyRiskCard from "./JourneyRiskCard";
 import JourneySOS from "./JourneySOS";
@@ -112,12 +120,12 @@ function JourneyMap({ routeCoords = [], pathPoints = [], latestLocation = null, 
         radius: 9,
         color: "#ffffff",
         weight: 3,
-        fillColor: latestLocation.is_simulated ? "#a34d00" : "#1a73e8",
+        fillColor: "#1a73e8",
         fillOpacity: 1,
       })
         .bindPopup(
           popup(
-            latestLocation.is_simulated ? "Simulated position" : "Current location",
+            "Current location",
             `Updated ${formatRelativeAge(latestLocation.recorded_at)}`
           )
         )
@@ -257,25 +265,12 @@ export default function ActiveJourney({
         latitude: loc?.latitude,
         longitude: loc?.longitude,
         accuracy: loc?.accuracy,
-        is_simulated: Boolean(state?.journey?.is_simulated),
+        is_simulated: false,
       });
       setLastSosResult(res);
       await loadState();
     } catch (err) {
       onToast?.(err?.message || "Could not trigger SOS alert.");
-    } finally {
-      setBusyAction("");
-    }
-  };
-
-  const handleSimulate = async (scenario) => {
-    setBusyAction(scenario);
-    try {
-      await simulateJourneyScenario(session.journeyId, session.ownerToken, scenario);
-      await loadState();
-      onToast?.(`Simulated "${scenario.replace("_", " ")}" event recorded (DEMO).`);
-    } catch (err) {
-      onToast?.(err?.message || "Simulation failed.");
     } finally {
       setBusyAction("");
     }
@@ -313,14 +308,31 @@ export default function ActiveJourney({
     }
   };
 
+  const shareUrl = session?.sharePath ? `${window.location.origin}${session.sharePath}` : "";
+
   const copyShareLink = async () => {
-    if (!session?.sharePath) return;
-    const url = `${window.location.origin}${session.sharePath}`;
+    if (!shareUrl) return;
     try {
-      await navigator.clipboard.writeText(url);
+      await navigator.clipboard.writeText(shareUrl);
       onToast?.("Trusted-contact share link copied.");
     } catch {
-      onToast?.(url);
+      onToast?.(shareUrl);
+    }
+  };
+
+  const shareJourneyLink = async (journey, latestLoc) => {
+    if (!navigator.share) return;
+    const text = buildJourneyMessage({
+      originName: journey.origin?.name || "Start",
+      destinationName: journey.destination?.name || "Destination",
+      shareUrl,
+      latestLocation: latestLoc,
+      urgent: false,
+    });
+    try {
+      await navigator.share({ title: "Track my walk on Safora", text, url: shareUrl || undefined });
+    } catch {
+      // Dismissed
     }
   };
 
@@ -344,7 +356,16 @@ export default function ActiveJourney({
 
   if (!state?.journey) return null;
 
-  const { journey, contacts = [], locations = [], latest_location: latestLoc, deviation, latest_checkin: checkin, latest_risk: risk, alerts = [] } = state;
+  const {
+    journey,
+    contacts = [],
+    locations = [],
+    latest_location: latestLoc,
+    deviation,
+    latest_checkin: checkin,
+    latest_risk: risk,
+    alerts = [],
+  } = state;
   const isActive = journey.status === "active";
   const etaText = new Date(journey.expected_arrival_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
@@ -383,15 +404,6 @@ export default function ActiveJourney({
         </div>
       </div>
 
-      {journey.is_simulated && (
-        <div className="alert-banner warning" role="status">
-          <FlaskConical size={17} aria-hidden="true" />
-          <div>
-            <strong>SIMULATED / DEMO MODE:</strong> Demo GPS fixes and alerts are clearly flagged and never send real external notifications.
-          </div>
-        </div>
-      )}
-
       {isOffline && (
         <div className="alert-banner warning" role="alert">
           <WifiOff size={17} aria-hidden="true" />
@@ -405,7 +417,7 @@ export default function ActiveJourney({
           <div>
             <strong>Location Unavailable:</strong>{" "}
             {gpsStatus === "denied"
-              ? "Browser GPS permission was denied. You can enable location access in browser settings or use demo simulation below."
+              ? "Browser GPS permission was denied. Enable location access in your browser settings to share live coordinates."
               : "Live GPS is unavailable on this device. Foreground tracking requires an open browser tab with location access."}
           </div>
         </div>
@@ -454,7 +466,7 @@ export default function ActiveJourney({
 
           <div className="jrn-status-strip">
             <span className="meta-chip">
-              Last GPS update: {latestLoc ? `${formatRelativeAge(latestLoc.recorded_at)}${latestLoc.is_simulated ? " (SIMULATED)" : ""}` : "Waiting for first fix"}
+              Last GPS update: {latestLoc ? formatRelativeAge(latestLoc.recorded_at) : "Waiting for first fix"}
             </span>
             <span className="meta-chip">
               GPS tracking: {trackingPaused ? "Paused" : gpsStatus === "active" ? "Active (tab open)" : gpsStatus}
@@ -467,43 +479,16 @@ export default function ActiveJourney({
           </div>
 
           <JourneyRiskCard risk={risk} />
-
-          {/* Controlled Hackathon Demonstration Panel */}
-          {isActive && (
-            <section className="surface-card jrn-card" aria-label="Hackathon demonstration simulation controls">
-              <div className="jrn-card-head">
-                <div className="jrn-risk-title">
-                  <FlaskConical size={16} aria-hidden="true" />
-                  <h3>Demonstration Simulation Controls (Clearly Marked SIMULATED)</h3>
-                </div>
-              </div>
-              <p className="hint" style={{ margin: 0 }}>
-                Trigger controlled scenarios without walking outside. Simulated points are tagged <code>is_simulated=true</code>.
-              </p>
-              <div className="jrn-checkin-actions">
-                <Button variant="secondary" size="sm" disabled={Boolean(busyAction)} onClick={() => handleSimulate("on_route")}>
-                  On-route fix
-                </Button>
-                <Button variant="secondary" size="sm" disabled={Boolean(busyAction)} onClick={() => handleSimulate("deviation")}>
-                  Route deviation
-                </Button>
-                <Button variant="secondary" size="sm" disabled={Boolean(busyAction)} onClick={() => handleSimulate("stationary")}>
-                  Stationary 7 min
-                </Button>
-                <Button variant="secondary" size="sm" disabled={Boolean(busyAction)} onClick={() => handleSimulate("overdue_checkin")}>
-                  Missed check-in
-                </Button>
-                <Button variant="secondary" size="sm" disabled={Boolean(busyAction)} onClick={() => handleSimulate("arrival")}>
-                  Arrive at destination
-                </Button>
-              </div>
-            </section>
-          )}
         </div>
 
         <div className="jrn-side-col">
           <JourneySOS
             emergencyNumber={state.emergency_number || "112"}
+            contacts={contacts}
+            shareUrl={shareUrl}
+            latestLocation={latestLoc}
+            originName={journey.origin?.name || "Start"}
+            destinationName={journey.destination?.name || "Destination"}
             lastSosResult={lastSosResult}
             disabled={!isActive}
             busy={busyAction === "sos"}
@@ -528,36 +513,73 @@ export default function ActiveJourney({
               <p className="hint" style={{ margin: 0 }}>No trusted contact configured for this journey.</p>
             ) : (
               <div className="jrn-contacts-list">
-                {contacts.map((c) => (
-                  <div key={c.id} className="jrn-contact-row">
-                    <div>
-                      <strong>{c.contact_name}</strong>
-                      <div className="hint">{c.contact_details}</div>
+                {contacts.map((c) => {
+                  const action = parseContactAction(c.contact_details);
+                  const msg = buildJourneyMessage({
+                    originName: journey.origin?.name || "Start",
+                    destinationName: journey.destination?.name || "Destination",
+                    shareUrl,
+                    latestLocation: latestLoc,
+                    urgent: false,
+                  });
+                  return (
+                    <div key={c.id} className="jrn-contact-row">
+                      <div>
+                        <strong>{c.contact_name}</strong>
+                        <div className="hint">{c.contact_details}</div>
+                      </div>
+                      <div className="jrn-checkin-actions">
+                        <span className={`status-pill ${c.is_active ? "verified" : "rejected"}`}>
+                          {c.is_active ? "Active link" : "Revoked"}
+                        </span>
+                        {c.is_active && action.type === "phone" && (
+                          <>
+                            <a href={action.telHref} className="btn btn-secondary btn-sm">
+                              <Phone size={13} aria-hidden="true" />
+                              Call
+                            </a>
+                            <a href={buildSmsHref(action.phone, msg)} className="btn btn-secondary btn-sm">
+                              <MessageSquare size={13} aria-hidden="true" />
+                              SMS
+                            </a>
+                          </>
+                        )}
+                        {c.is_active && action.type === "email" && (
+                          <a
+                            href={buildMailtoHref(action.email, "Track my walk on Safora", msg)}
+                            className="btn btn-secondary btn-sm"
+                          >
+                            <Mail size={13} aria-hidden="true" />
+                            Email
+                          </a>
+                        )}
+                        {c.is_active && shareUrl && typeof navigator.share === "function" && (
+                          <Button variant="secondary" size="sm" onClick={() => shareJourneyLink(journey, latestLoc)}>
+                            <Share2 size={13} aria-hidden="true" />
+                            Share
+                          </Button>
+                        )}
+                        {c.is_active && shareUrl && (
+                          <Button variant="secondary" size="sm" onClick={copyShareLink}>
+                            <Copy size={13} aria-hidden="true" />
+                            Copy link
+                          </Button>
+                        )}
+                        {c.is_active && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={busyAction === "revoke"}
+                            onClick={() => handleRevokeContact(c.id)}
+                          >
+                            <Link2Off size={13} aria-hidden="true" />
+                            Revoke
+                          </Button>
+                        )}
+                      </div>
                     </div>
-                    <div className="jrn-checkin-actions">
-                      <span className={`status-pill ${c.is_active ? "verified" : "rejected"}`}>
-                        {c.is_active ? "Active link" : "Revoked"}
-                      </span>
-                      {c.is_active && session?.sharePath && (
-                        <Button variant="secondary" size="sm" onClick={copyShareLink}>
-                          <Copy size={13} aria-hidden="true" />
-                          Copy link
-                        </Button>
-                      )}
-                      {c.is_active && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={busyAction === "revoke"}
-                          onClick={() => handleRevokeContact(c.id)}
-                        >
-                          <Link2Off size={13} aria-hidden="true" />
-                          Revoke
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>
@@ -572,7 +594,7 @@ export default function ActiveJourney({
                 {alerts.map((a) => (
                   <li key={a.id} className="activity-item">
                     <span className={`status-pill ${a.severity === "critical" ? "duplicate" : a.severity === "info" ? "verified" : "pending"}`}>
-                      {a.is_simulated ? `SIM · ${a.alert_type}` : a.alert_type}
+                      {a.alert_type}
                     </span>
                     <span className="activity-summary">{a.message}</span>
                     <span className="hint">Delivery: {a.delivery_status} · {formatRelativeAge(a.created_at)}</span>

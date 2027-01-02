@@ -120,6 +120,48 @@ def find_minimum_distance_to_route(
     return nearest
 
 
+def downsample_coordinates(
+    route_coords: List[Dict[str, float]],
+    max_points: int = 80,
+) -> List[Dict[str, float]]:
+    """
+    Downsample dense polylines for spatial scoring while preserving start, end,
+    and overall route shape. Original coordinates stay untouched for map display.
+    """
+    if not route_coords or len(route_coords) <= max_points or max_points < 2:
+        return route_coords
+    step = (len(route_coords) - 1) / float(max_points - 1)
+    indices = sorted({min(len(route_coords) - 1, int(round(i * step))) for i in range(max_points)})
+    if indices[0] != 0:
+        indices.insert(0, 0)
+    if indices[-1] != len(route_coords) - 1:
+        indices.append(len(route_coords) - 1)
+    return [route_coords[i] for i in indices]
+
+
+def _route_bounding_box(
+    route_coords: List[Dict[str, float]],
+    radius_km: float,
+) -> Tuple[float, float, float, float]:
+    """Compute a conservative lat/lon bounding box expanded by `radius_km`.
+    Disables longitude clamping when a route crosses the antimeridian or nears a pole.
+    """
+    lats = [float(p["latitude"]) for p in route_coords]
+    lons = [float(p["longitude"]) for p in route_coords]
+    min_lat, max_lat = min(lats), max(lats)
+    min_lon, max_lon = min(lons), max(lons)
+    # 1 deg latitude ~ 111.0 km; use generous padding (1.1x) so edge points never drop
+    pad_lat = (radius_km / 110.5) * 1.1
+    out_min_lat = max(-90.0, min_lat - pad_lat)
+    out_max_lat = min(90.0, max_lat + pad_lat)
+    if (max_lon - min_lon) > 180.0 or out_max_lat > 85.0 or out_min_lat < -85.0:
+        return out_min_lat, out_max_lat, -180.0, 180.0
+    mid_lat = (min_lat + max_lat) * 0.5
+    cos_lat = max(0.01, abs(math.cos(math.radians(mid_lat))))
+    pad_lon = (radius_km / (111.0 * cos_lat)) * 1.1
+    return out_min_lat, out_max_lat, min_lon - pad_lon, max_lon + pad_lon
+
+
 def filter_data_near_route(
     route_coords: List[Dict[str, float]],
     data: Union[Any, List[Dict[str, Any]]],
@@ -129,27 +171,43 @@ def filter_data_near_route(
 ) -> Union[Any, List[Dict[str, Any]]]:
     """
     Filters rows/items that are within `radius_km` of any point along the route.
+    Applies a fast bounding-box pre-filter before exact great-circle distance checks.
     """
+    if not route_coords:
+        return data.iloc[0:0].copy() if (HAS_PANDAS and isinstance(data, pd.DataFrame)) else []
+
+    min_lat, max_lat, min_lon, max_lon = _route_bounding_box(route_coords, radius_km)
+
     if HAS_PANDAS and isinstance(data, pd.DataFrame):
         if data.empty:
             return data.copy()
 
+        mask = (
+            (data[lat_col] >= min_lat)
+            & (data[lat_col] <= max_lat)
+            & (data[lon_col] >= min_lon)
+            & (data[lon_col] <= max_lon)
+        )
+        candidates = data.loc[mask]
+        if candidates.empty:
+            return candidates.copy()
+
         nearby_indices = []
-        for idx, row in data.iterrows():
-            min_dist = find_minimum_distance_to_route(route_coords, row[lat_col], row[lon_col])
-            if min_dist <= radius_km:
+        for idx, lat, lon in zip(candidates.index, candidates[lat_col].to_numpy(), candidates[lon_col].to_numpy()):
+            if find_minimum_distance_to_route(route_coords, float(lat), float(lon)) <= radius_km:
                 nearby_indices.append(idx)
 
-        return data.loc[nearby_indices].reset_index(drop=True)
+        return candidates.loc[nearby_indices].reset_index(drop=True)
 
-    # Pure Python list of dicts fallback
+    # Pure Python list of dicts fallback with fast bbox pre-check
     if isinstance(data, list):
         nearby_items = []
         for item in data:
-            lat = item[lat_col]
-            lon = item[lon_col]
-            min_dist = find_minimum_distance_to_route(route_coords, lat, lon)
-            if min_dist <= radius_km:
+            lat = float(item[lat_col])
+            lon = float(item[lon_col])
+            if lat < min_lat or lat > max_lat or lon < min_lon or lon > max_lon:
+                continue
+            if find_minimum_distance_to_route(route_coords, lat, lon) <= radius_km:
                 nearby_items.append(item)
         return nearby_items
 

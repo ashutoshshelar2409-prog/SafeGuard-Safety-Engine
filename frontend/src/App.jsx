@@ -28,10 +28,12 @@ import {
   searchPlaces,
   submitReport,
   voteOnReport,
+  warmBackend,
 } from "./api";
 import ActiveJourney from "./components/ActiveJourney";
 import AppFooter from "./components/AppFooter";
 import AppHeader from "./components/AppHeader";
+import { CityCrimeContextCard, CrimeStatsExplorer } from "./components/CrimeStatsPanel";
 import JourneyModal from "./components/JourneyModal";
 import ReportCard from "./components/ReportCard";
 import ReportModal from "./components/ReportModal";
@@ -141,6 +143,7 @@ function PlaceAutocomplete({
           placeholder={placeholder}
           value={text}
           onFocus={() => {
+            warmBackend();
             setOpen(true);
             loadSuggestions(text);
           }}
@@ -260,7 +263,17 @@ const REPORT_CATEGORY_FILTERS = [
   { value: "other", label: "Other" },
 ];
 
-export default function App({ clerkEnabled = false }) {
+const DEFAULT_AUTH = {
+  isLoaded: true,
+  isSignedIn: false,
+  userId: null,
+  displayName: "",
+  email: "",
+  getToken: async () => null,
+  openSignIn: null,
+};
+
+export default function App({ clerkEnabled = false, auth = DEFAULT_AUTH }) {
   const [pathname, setPathname] = useState(() => window.location.pathname || "/");
   const initialNight = isCurrentlyNight();
   const savedTheme = (() => {
@@ -315,6 +328,7 @@ export default function App({ clerkEnabled = false }) {
 
   const [routes, setRoutes] = useState([]);
   const [routeConfidence, setRouteConfidence] = useState(null);
+  const [cityCrimeContext, setCityCrimeContext] = useState(null);
   const [selectedRouteId, setSelectedRouteId] = useState(null);
   const [loadingRoutes, setLoadingRoutes] = useState(false);
   const [routeError, setRouteError] = useState("");
@@ -343,6 +357,7 @@ export default function App({ clerkEnabled = false }) {
   const howItWorksRef = useRef(null);
   const pendingVerificationRef = useRef(null);
   const routeRequestId = useRef(0);
+  const routeAbortRef = useRef(null);
 
   const isAdminRoute = pathname === "/admin" || pathname.startsWith("/admin/");
   const isRoutesRoute = pathname === "/routes" || pathname.startsWith("/routes/");
@@ -381,8 +396,9 @@ export default function App({ clerkEnabled = false }) {
     setReportsLoading(true);
     setReportsError("");
     try {
+      const authToken = auth.isSignedIn ? await auth.getToken().catch(() => null) : null;
       const [repData, sumData] = await Promise.all([
-        fetchReports("all"),
+        fetchReports("all", { authToken }),
         fetchPublicSummary().catch(() => null),
       ]);
       const list = repData.reports || [];
@@ -395,7 +411,7 @@ export default function App({ clerkEnabled = false }) {
     } finally {
       setReportsLoading(false);
     }
-  }, []);
+  }, [auth.isSignedIn, auth.getToken]);
 
   const recordRecentRoute = useCallback((orig, dest) => {
     if (!orig || !dest) return;
@@ -453,8 +469,9 @@ export default function App({ clerkEnabled = false }) {
       if (![oLat, oLon, dLat, dLon].every(Number.isFinite)) return null;
 
       const wKey = weights ? JSON.stringify(weights) : "default";
-      const cacheKey = `${oLat.toFixed(5)},${oLon.toFixed(5)}->${dLat.toFixed(5)},${dLon.toFixed(5)}|${pref}|${night}|${wKey}|${reports.length}`;
+      const cacheKey = `${oLat.toFixed(4)},${oLon.toFixed(4)}->${dLat.toFixed(4)},${dLon.toFixed(4)}|${pref}|${night}|${wKey}|${reports.length}`;
       if (!exactRoutes && !bypassCache && routeCacheRef.current.has(cacheKey)) {
+        routeAbortRef.current?.abort();
         const cached = routeCacheRef.current.get(cacheKey);
         setRoutes(cached);
         setRouteError("");
@@ -465,17 +482,35 @@ export default function App({ clerkEnabled = false }) {
         return cached;
       }
 
+      routeAbortRef.current?.abort();
+      const controller = new AbortController();
+      routeAbortRef.current = controller;
+
       const id = ++routeRequestId.current;
       setLoadingRoutes(true);
       setRouteError("");
       setHasSearched(true);
       try {
         const data = exactRoutes
-          ? await compareExactRoutes({ routes: exactRoutes, preferredRanking: pref, nightMode: night, weights })
-          : await calculateRoutes({ origin: orig, destination: dest, preferredRanking: pref, nightMode: night, weights });
-        if (routeRequestId.current !== id) return null;
+          ? await compareExactRoutes({
+              routes: exactRoutes,
+              preferredRanking: pref,
+              nightMode: night,
+              weights,
+              signal: controller.signal,
+            })
+          : await calculateRoutes({
+              origin: orig,
+              destination: dest,
+              preferredRanking: pref,
+              nightMode: night,
+              weights,
+              signal: controller.signal,
+            });
+        if (controller.signal.aborted || routeRequestId.current !== id) return null;
         const nextRoutes = data.routes || [];
         setRouteConfidence(data.confidence || null);
+        setCityCrimeContext(data.city_crime_context || null);
         if (!exactRoutes) {
           if (routeCacheRef.current.size > 40) routeCacheRef.current.clear();
           routeCacheRef.current.set(cacheKey, nextRoutes);
@@ -487,6 +522,7 @@ export default function App({ clerkEnabled = false }) {
         }
         return nextRoutes;
       } catch (err) {
+        if (err?.name === "AbortError") return null;
         if (routeRequestId.current === id) {
           setRoutes([]);
           setRouteError(err?.message || "Walking directions are unavailable right now. Please try again.");
@@ -599,6 +635,7 @@ export default function App({ clerkEnabled = false }) {
   );
 
   const invalidatePlace = (setPlace, isOrigin = false) => {
+    routeAbortRef.current?.abort();
     ++routeRequestId.current;
     if (isOrigin) userEditedOriginRef.current = true;
     setPlace(null);
@@ -703,19 +740,40 @@ export default function App({ clerkEnabled = false }) {
     setReportModalOpen(true);
   };
 
+  const handleRequireSignIn = useCallback(() => {
+    if (clerkEnabled && auth.openSignIn) {
+      auth.openSignIn();
+    } else {
+      showToast("Sign-in is not configured in this environment.");
+    }
+  }, [clerkEnabled, auth.openSignIn, showToast]);
+
   const handleSubmitReport = async (payload) => {
-    const res = await submitReport(payload);
+    if (!auth.isSignedIn) {
+      handleRequireSignIn();
+      throw new Error("Please sign in to submit a report.");
+    }
+    const authToken = await auth.getToken();
+    const res = await submitReport(payload, { authToken });
     routeCacheRef.current.clear();
     await refreshReports();
     return res;
   };
 
-  const handleVoteReport = async (reportId, voteType) => {
-    const res = await voteOnReport(reportId, voteType);
-    routeCacheRef.current.clear();
-    await refreshReports();
-    return res.report;
-  };
+  const handleVoteReport = useCallback(
+    async (reportId, voteType) => {
+      if (!auth.isSignedIn) {
+        handleRequireSignIn();
+        return null;
+      }
+      const authToken = await auth.getToken();
+      const res = await voteOnReport(reportId, voteType, { authToken });
+      routeCacheRef.current.clear();
+      await refreshReports();
+      return res.report;
+    },
+    [auth.isSignedIn, auth.getToken, handleRequireSignIn, refreshReports]
+  );
 
   const navigateTo = useCallback(
     async (targetPath) => {
@@ -1127,6 +1185,8 @@ export default function App({ clerkEnabled = false }) {
                   onStartJourney={(r) => setJourneyModalRoute(r)}
                 />
               ))}
+
+              {cityCrimeContext && <CityCrimeContextCard context={cityCrimeContext} />}
             </>
           )}
         </div>
@@ -1163,6 +1223,9 @@ export default function App({ clerkEnabled = false }) {
             onPickLocation={handleMapPick}
             onLocationDetected={handleLocationDetected}
             onRecenterOrigin={handleRecenterOrigin}
+            isSignedIn={Boolean(auth.isSignedIn)}
+            onVoteReport={handleVoteReport}
+            onRequireSignIn={handleRequireSignIn}
           />
         </div>
       </div>
@@ -1340,7 +1403,13 @@ export default function App({ clerkEnabled = false }) {
             ) : (
               <div className="reports-grid">
                 {filteredPublicReports.map((rep) => (
-                  <ReportCard key={rep.report_id} report={rep} onVote={handleVoteReport} />
+                  <ReportCard
+                    key={rep.report_id}
+                    report={rep}
+                    onVote={handleVoteReport}
+                    isSignedIn={Boolean(auth.isSignedIn)}
+                    onRequireSignIn={handleRequireSignIn}
+                  />
                 ))}
               </div>
             )}
@@ -1399,6 +1468,8 @@ export default function App({ clerkEnabled = false }) {
             </section>
 
             {/* Community Contribution Section (100% real API data) */}
+            <CrimeStatsExplorer />
+
             <section className="info-section">
               <div className="section-head-split">
                 <div>
@@ -1434,7 +1505,13 @@ export default function App({ clerkEnabled = false }) {
               ) : (
                 <div className="reports-grid reports-grid-3">
                   {reports.slice(0, 3).map((rep) => (
-                    <ReportCard key={rep.report_id} report={rep} onVote={handleVoteReport} />
+                    <ReportCard
+                      key={rep.report_id}
+                      report={rep}
+                      onVote={handleVoteReport}
+                      isSignedIn={Boolean(auth.isSignedIn)}
+                      onRequireSignIn={handleRequireSignIn}
+                    />
                   ))}
                 </div>
               )}
@@ -1463,6 +1540,8 @@ export default function App({ clerkEnabled = false }) {
         pickedLocation={pickedLocation}
         onRequestMapPick={handleRequestMapPick}
         onSubmit={handleSubmitReport}
+        clerkEnabled={clerkEnabled}
+        auth={auth}
       />
 
       {toast && (

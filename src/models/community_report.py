@@ -100,6 +100,10 @@ class CommunityReport:
     image_url: Optional[str] = None
     still_issue_votes: int = 0
     fixed_votes: int = 0
+    reporter_user_id: Optional[str] = None
+    reporter_name: Optional[str] = None
+    reporter_email: Optional[str] = None
+    votes_by_user: Dict[str, str] = field(default_factory=dict)
     metadata: Dict[str, Any] = field(default_factory=dict)
 
     verified_at: Optional[str] = None
@@ -139,19 +143,26 @@ class CommunityReport:
             "image_url": self.image_url,
             "still_issue_votes": int(self.still_issue_votes),
             "fixed_votes": int(self.fixed_votes),
+            "reporter_user_id": self.reporter_user_id,
+            "reporter_name": self.reporter_name,
+            "reporter_email": self.reporter_email,
+            "votes_by_user": dict(self.votes_by_user) if self.votes_by_user else {},
             "metadata": self.metadata,
         }
 
-    def to_public_dict(self) -> Dict[str, Any]:
+    def to_public_dict(self, *, viewer_user_id: Optional[str] = None, user_vote: Optional[str] = None) -> Dict[str, Any]:
         """
         Public-facing dictionary representation.
         Ensures privacy:
-        - Excludes any private submitter IP or device metadata.
-        - Excludes internal review notes.
+        - Excludes reporter identity (user ID, name, email) and all voter user IDs.
+        - Excludes internal review notes and evidence image URLs.
         - Clearly tags verified status for frontend map rendering.
         - Clearly marks community crowdsourced nature (NOT official police crime statistics).
         """
         status_val = self.review_status.value if isinstance(self.review_status, ReviewStatus) else str(self.review_status)
+        effective_user_vote = user_vote
+        if effective_user_vote is None and viewer_user_id:
+            effective_user_vote = self.votes_by_user.get(viewer_user_id)
         return {
             "report_id": self.report_id,
             "description": self.description,
@@ -174,10 +185,29 @@ class CommunityReport:
             "has_photo": bool(self.image_url),
             "still_issue_votes": int(self.still_issue_votes),
             "fixed_votes": int(self.fixed_votes),
+            "user_vote": effective_user_vote,
             "is_resolved": self.is_resolved,
             "source": "community_crowdsourced",
             "disclaimer": "Community reports are crowdsourced user observations and do not represent confirmed crime statistics."
         }
+
+    def to_admin_dict(self) -> Dict[str, Any]:
+        """Moderator-only representation including evidence URL and submitter account identity."""
+        d = self.to_public_dict()
+        d["image_url"] = self.image_url
+        if self.classification_result:
+            d["classification"] = self.classification_result.to_dict()
+        has_reporter = any((self.reporter_user_id, self.reporter_name, self.reporter_email))
+        d["reporter"] = (
+            {
+                "user_id": self.reporter_user_id,
+                "name": self.reporter_name,
+                "email": self.reporter_email,
+            }
+            if has_reporter
+            else None
+        )
+        return d
 
     @classmethod
     def from_seed(cls, data):
@@ -227,5 +257,9 @@ class CommunityReport:
             image_url=data.get("image_url"),
             still_issue_votes=int(data.get("still_issue_votes", 0) or 0),
             fixed_votes=int(data.get("fixed_votes", 0) or 0),
+            reporter_user_id=data.get("reporter_user_id") or None,
+            reporter_name=data.get("reporter_name") or None,
+            reporter_email=data.get("reporter_email") or None,
+            votes_by_user=dict(data.get("votes_by_user") or {}) if isinstance(data.get("votes_by_user"), dict) else {},
             metadata=dict(data.get("metadata", {}))
         )

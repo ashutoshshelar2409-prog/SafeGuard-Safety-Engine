@@ -13,6 +13,7 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  UserCheck,
   XCircle,
 } from "lucide-react";
 import {
@@ -582,7 +583,7 @@ export default function AdminPortal({
               <ShieldCheck size={17} aria-hidden="true" />
               <div className="alert-banner-grow">
                 <strong>Moderation update saved:</strong> {lastEvent.summary}
-                <div className="hint">Live SSE updates pushed to active walker views. Reporter identity remains hidden.</div>
+                <div className="hint">Live SSE updates pushed to active walker views. Reporter details remain moderator-only.</div>
               </div>
               <Button variant="secondary" size="sm" onClick={onNavigateHome}>
                 View on map
@@ -714,6 +715,22 @@ export default function AdminPortal({
                           </div>
 
                           <p className="admin-row-desc">{rep.description}</p>
+
+                          <div className="admin-reporter-row">
+                            <UserCheck size={13} aria-hidden="true" />
+                            {rep.reporter ? (
+                              <span>
+                                <strong>Reported by:</strong>{" "}
+                                {rep.reporter.name || "Name unavailable"}
+                                {rep.reporter.email ? ` · ${rep.reporter.email}` : ""}
+                                {rep.reporter.user_id && (
+                                  <span className="report-card-id"> ({rep.reporter.user_id})</span>
+                                )}
+                              </span>
+                            ) : (
+                              <span className="hint">Legacy / seed report (no account recorded)</span>
+                            )}
+                          </div>
 
                           {hasAiSuggestion && (
                             <div className="admin-ai-box">

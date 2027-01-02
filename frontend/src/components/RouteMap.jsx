@@ -4,7 +4,6 @@ import UserLocation from "./UserLocation";
 
 import { STREET_TILES, popup } from "../mapPresentation";
 import { getSafetyColorMeta } from "../safetyColors";
-import { voteOnReport } from "../api";
 
 export default function RouteMap({
   routes = [],
@@ -19,6 +18,9 @@ export default function RouteMap({
   onPickLocation,
   onLocationDetected,
   onRecenterOrigin,
+  isSignedIn = false,
+  onVoteReport,
+  onRequireSignIn,
   className = "",
 }) {
   const containerRef = useRef(null);
@@ -225,35 +227,64 @@ export default function RouteMap({
 
       const stillBtn = document.createElement("button");
       stillBtn.type = "button";
-      stillBtn.className = "btn btn-secondary btn-sm";
+      stillBtn.className = `btn btn-secondary btn-sm${rep.user_vote === "still_issue" ? " vote-btn-active" : ""}`;
+      stillBtn.setAttribute("aria-pressed", rep.user_vote === "still_issue" ? "true" : "false");
       stillBtn.style.cssText = "padding:4px 8px;font-size:11px;min-height:28px;";
       stillBtn.textContent = `Still an issue (${rep.still_issue_votes || 0})`;
 
       const fixedBtn = document.createElement("button");
       fixedBtn.type = "button";
-      fixedBtn.className = "btn btn-ghost btn-sm";
+      fixedBtn.className = `btn btn-ghost btn-sm${rep.user_vote === "fixed" ? " vote-btn-active" : ""}`;
+      fixedBtn.setAttribute("aria-pressed", rep.user_vote === "fixed" ? "true" : "false");
       fixedBtn.style.cssText = "padding:4px 8px;font-size:11px;min-height:28px;";
       fixedBtn.textContent = `Fixed (${rep.fixed_votes || 0})`;
 
-      const handleVote = async (voteType, btn) => {
+      let activeVote = rep.user_vote || null;
+      const statusNote = document.createElement("div");
+      statusNote.style.cssText = "font-size:11px;margin-top:4px;opacity:0.8;";
+      if (!isSignedIn) {
+        statusNote.textContent = "Sign in required to vote (1 vote per account).";
+      }
+
+      const handleVote = async (voteType) => {
+        if (!isSignedIn) {
+          if (onRequireSignIn) onRequireSignIn();
+          statusNote.textContent = "Please sign in first to vote.";
+          return;
+        }
+        if (activeVote === voteType) {
+          statusNote.textContent = "Vote recorded. Choose the other option to switch.";
+          return;
+        }
+        if (!onVoteReport) return;
         stillBtn.disabled = true;
         fixedBtn.disabled = true;
+        statusNote.textContent = "Saving vote...";
         try {
-          const res = await voteOnReport(rep.report_id, voteType);
-          const updated = res.report || {};
-          stillBtn.textContent = `Still an issue (${updated.still_issue_votes ?? 0})`;
-          fixedBtn.textContent = `Fixed (${updated.fixed_votes ?? 0})`;
-        } catch {
-          btn.textContent = "Retry vote";
+          const updated = await onVoteReport(rep.report_id, voteType);
+          if (updated) {
+            activeVote = updated.user_vote || voteType;
+            stillBtn.textContent = `Still an issue (${updated.still_issue_votes ?? 0})`;
+            fixedBtn.textContent = `Fixed (${updated.fixed_votes ?? 0})`;
+            stillBtn.classList.toggle("vote-btn-active", activeVote === "still_issue");
+            fixedBtn.classList.toggle("vote-btn-active", activeVote === "fixed");
+            stillBtn.setAttribute("aria-pressed", activeVote === "still_issue" ? "true" : "false");
+            fixedBtn.setAttribute("aria-pressed", activeVote === "fixed" ? "true" : "false");
+            statusNote.textContent = "Vote saved.";
+          }
+        } catch (err) {
+          statusNote.textContent = err?.message || "Could not save vote.";
+        } finally {
           stillBtn.disabled = false;
           fixedBtn.disabled = false;
         }
       };
 
-      stillBtn.addEventListener("click", () => handleVote("still_issue", stillBtn));
-      fixedBtn.addEventListener("click", () => handleVote("fixed", fixedBtn));
+      stillBtn.addEventListener("click", () => handleVote("still_issue"));
+      fixedBtn.addEventListener("click", () => handleVote("fixed"));
       actions.append(stillBtn, fixedBtn);
       node.appendChild(actions);
+      node.appendChild(statusNote);
 
       L.circleMarker([rep.latitude, rep.longitude], {
         radius: 6,
@@ -279,7 +310,7 @@ export default function RouteMap({
     if (bounds.length >= 2 && !pickLocationMode) {
       map.fitBounds(bounds, { padding: [36, 36], maxZoom: 15 });
     }
-  }, [routes, selectedRouteId, reports, origin, destination, pickedLocation, pickLocationMode, onSelectRoute, theme]);
+  }, [routes, selectedRouteId, reports, origin, destination, pickedLocation, pickLocationMode, onSelectRoute, theme, isSignedIn, onVoteReport, onRequireSignIn]);
 
   const legendItems = [
     { label: "Lower concern", color: getSafetyColorMeta(85, "supported", theme).color },

@@ -36,7 +36,24 @@ export async function searchPlaces(query, { signal } = {}) {
   return parseJsonResponse(res);
 }
 
-export async function calculateRoutes({ origin, destination, preferredRanking = "safest", nightMode = true, weights = null }) {
+let lastWarmMs = 0;
+
+/** Fire a lightweight non-blocking health ping (max once per 60 s) to wake cold hosts early. */
+export function warmBackend() {
+  const now = Date.now();
+  if (now - lastWarmMs < 60_000) return;
+  lastWarmMs = now;
+  fetch(`${API_BASE}/health`, { method: "GET", cache: "no-store" }).catch(() => {});
+}
+
+export async function calculateRoutes({
+  origin,
+  destination,
+  preferredRanking = "safest",
+  nightMode = true,
+  weights = null,
+  signal,
+}) {
   const payload = {
     origin: { latitude: origin.latitude, longitude: origin.longitude },
     destination: { latitude: destination.latitude, longitude: destination.longitude },
@@ -51,6 +68,7 @@ export async function calculateRoutes({ origin, destination, preferredRanking = 
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+    signal,
   });
   const data = await parseJsonResponse(res);
   if (data.query?.profile !== "walking" || data.query.is_demo !== false) {
@@ -59,19 +77,28 @@ export async function calculateRoutes({ origin, destination, preferredRanking = 
   return data;
 }
 
-export async function compareExactRoutes({ routes, preferredRanking = "safest", nightMode = true, weights = null }) {
+export async function compareExactRoutes({
+  routes,
+  preferredRanking = "safest",
+  nightMode = true,
+  weights = null,
+  signal,
+}) {
   const payload = { routes, preferred_ranking: preferredRanking, night_mode: nightMode };
   if (weights) payload.weights = weights;
   const res = await fetch(`${API_BASE}/routes/compare`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+    signal,
   });
   return parseJsonResponse(res);
 }
 
-export async function fetchReports(status = "all") {
-  const res = await fetch(`${API_BASE}/reports?status=${encodeURIComponent(status)}`);
+export async function fetchReports(status = "all", { authToken = null } = {}) {
+  const headers = {};
+  if (authToken) headers.Authorization = `Bearer ${authToken}`;
+  const res = await fetch(`${API_BASE}/reports?status=${encodeURIComponent(status)}`, { headers });
   return parseJsonResponse(res);
 }
 
@@ -103,20 +130,25 @@ export async function checkAdminAccess(adminKey = "") {
   return parseJsonResponse(res);
 }
 
-export async function submitReport({
-  category,
-  description,
-  latitude,
-  longitude,
-  severity = 2,
-  image_data = null,
-}) {
+export async function submitReport(
+  {
+    category,
+    description,
+    latitude,
+    longitude,
+    severity = 2,
+    image_data = null,
+  },
+  { authToken = null } = {}
+) {
   const body = { category, description, latitude, longitude, severity };
   if (image_data) body.image_data = image_data;
+  const headers = { "Content-Type": "application/json" };
+  if (authToken) headers.Authorization = `Bearer ${authToken}`;
 
   const res = await fetch(`${API_BASE}/reports`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify(body),
   });
   return parseJsonResponse(res);
@@ -137,10 +169,12 @@ export function getEventsUrl() {
   return `${API_BASE}/events`;
 }
 
-export async function voteOnReport(reportId, vote) {
+export async function voteOnReport(reportId, vote, { authToken = null } = {}) {
+  const headers = { "Content-Type": "application/json" };
+  if (authToken) headers.Authorization = `Bearer ${authToken}`;
   const res = await fetch(`${API_BASE}/reports/${encodeURIComponent(reportId)}/vote`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify({ vote }),
   });
   return parseJsonResponse(res);
@@ -153,5 +187,24 @@ export async function classifyReportText(description, { signal } = {}) {
     body: JSON.stringify({ description }),
     signal,
   });
+  return parseJsonResponse(res);
+}
+
+export async function fetchCityCrimeStats({ sortBy = "total_crime_rate_2024", order = "desc" } = {}) {
+  const params = new URLSearchParams({ sort_by: sortBy, order });
+  const res = await fetch(`${API_BASE}/crime-stats/cities?${params.toString()}`);
+  return parseJsonResponse(res);
+}
+
+export async function fetchStateCrimeStats({ ut = null, sortBy = "total_crime_rate_2024", order = "desc" } = {}) {
+  const params = new URLSearchParams({ sort_by: sortBy, order });
+  if (ut !== null) params.set("ut", String(ut));
+  const res = await fetch(`${API_BASE}/crime-stats/states?${params.toString()}`);
+  return parseJsonResponse(res);
+}
+
+export async function fetchNearestCrimeContext(lat, lon, maxKm = 60) {
+  const params = new URLSearchParams({ lat: String(lat), lon: String(lon), max_km: String(maxKm) });
+  const res = await fetch(`${API_BASE}/crime-stats/nearest?${params.toString()}`);
   return parseJsonResponse(res);
 }

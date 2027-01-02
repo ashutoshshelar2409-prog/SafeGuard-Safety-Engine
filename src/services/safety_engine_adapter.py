@@ -89,6 +89,7 @@ class SafetyEngineAdapter:
         route: Route,
         night_mode: bool = False,
         custom_weights: Optional[Dict[str, float]] = None,
+        community_reports: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         """
         Calls Member 1's real `analyze_route(...)` method and validates the output.
@@ -117,6 +118,8 @@ class SafetyEngineAdapter:
                 kwargs["night_mode"] = True
             if custom_weights is not None:
                 kwargs["custom_weights"] = custom_weights
+            if community_reports is not None:
+                kwargs["community_reports"] = community_reports
             raw_result = self.engine.analyze_route(route, **kwargs)
         except Exception as exc:
             raise SafetyEngineIntegrationError(

@@ -10,9 +10,17 @@ from datetime import datetime, timedelta, timezone
 from fastapi.testclient import TestClient
 
 from src.api.app import create_app
+from src.api.auth import ClerkUser
 from src.scoring.community_score import calculate_community_score, recency_weight
 from src.services.report_analysis import find_duplicate_clusters
 from src.storage.sqlite_report_store import SqliteReportStore
+
+
+def _header_test_auth(request, required=True, include_profile=False):
+    uid = request.headers.get("X-Test-User")
+    if not uid:
+        return None
+    return ClerkUser(user_id=uid, name=f"User {uid}", email=f"{uid}@example.com")
 
 
 def test_recency_decay_and_expiry():
@@ -38,18 +46,22 @@ def test_vote_endpoint_and_resolution_persists_in_sqlite(tmp_path, monkeypatch):
     monkeypatch.setenv("SAFEGUARD_ALLOW_INSECURE_ADMIN", "0")
     db_file = str(tmp_path / "reports.db")
     store = SqliteReportStore(db_path=db_file, seed_file=None)
-    client = TestClient(create_app(report_store=store, enable_scheduler=False))
+    client = TestClient(create_app(report_store=store, auth_verifier=_header_test_auth, enable_scheduler=False))
 
-    rep_id = client.post("/api/reports", json={
-        "category": "poor_lighting",
-        "description": "Streetlight out near park entrance",
-        "latitude": 18.5200,
-        "longitude": 73.8500,
-        "severity": 4,
-    }).json()["report"]["report_id"]
+    rep_id = client.post(
+        "/api/reports",
+        json={
+            "category": "poor_lighting",
+            "description": "Streetlight out near park entrance",
+            "latitude": 18.5200,
+            "longitude": 73.8500,
+            "severity": 4,
+        },
+        headers={"X-Test-User": "u1"},
+    ).json()["report"]["report_id"]
 
     # Unverified report cannot be voted on -> 404
-    assert client.post(f"/api/reports/{rep_id}/vote", json={"vote": "fixed"}).status_code == 404
+    assert client.post(f"/api/reports/{rep_id}/vote", json={"vote": "fixed"}, headers={"X-Test-User": "u1"}).status_code == 404
 
     # Verify as moderator
     assert client.patch(
@@ -59,48 +71,61 @@ def test_vote_endpoint_and_resolution_persists_in_sqlite(tmp_path, monkeypatch):
     ).status_code == 200
 
     # Cast invalid vote -> 400
-    assert client.post(f"/api/reports/{rep_id}/vote", json={"vote": "invalid"}).status_code == 400
+    assert client.post(f"/api/reports/{rep_id}/vote", json={"vote": "invalid"}, headers={"X-Test-User": "u1"}).status_code == 400
 
-    # 1 "still_issue" + 3 "fixed" resolves the report (3 > 1 * 1.5)
-    assert client.post(f"/api/reports/{rep_id}/vote", json={"vote": "still_issue"}).status_code == 200
-    client.post(f"/api/reports/{rep_id}/vote", json={"vote": "fixed"})
-    client.post(f"/api/reports/{rep_id}/vote", json={"vote": "fixed"})
-    r3 = client.post(f"/api/reports/{rep_id}/vote", json={"vote": "fixed"}).json()["report"]
+    # 1 "still_issue" (u1) + 3 distinct "fixed" voters (u2, u3, u4) resolves the report (3 > 1 * 1.5)
+    assert client.post(f"/api/reports/{rep_id}/vote", json={"vote": "still_issue"}, headers={"X-Test-User": "u1"}).status_code == 200
+    assert client.post(f"/api/reports/{rep_id}/vote", json={"vote": "fixed"}, headers={"X-Test-User": "u2"}).status_code == 200
+    assert client.post(f"/api/reports/{rep_id}/vote", json={"vote": "fixed"}, headers={"X-Test-User": "u3"}).status_code == 200
+    r3 = client.post(f"/api/reports/{rep_id}/vote", json={"vote": "fixed"}, headers={"X-Test-User": "u4"}).json()["report"]
     assert r3["still_issue_votes"] == 1
     assert r3["fixed_votes"] == 3
     assert r3["is_resolved"] is True
 
-    # Reloaded store retains votes
-    reloaded = SqliteReportStore(db_path=db_file, seed_file=None).get_report(rep_id)
-    assert reloaded is not None and reloaded.is_resolved is True
+    # Reloaded store retains votes and per-user mapping
+    reloaded = SqliteReportStore(db_path=db_file, seed_file=None)
+    assert reloaded.get_report(rep_id) is not None and reloaded.get_report(rep_id).is_resolved is True
+    assert reloaded.get_user_vote(rep_id, "u4") == "fixed"
 
 
 def test_duplicate_clustering_alerts_in_admin_reports(tmp_path, monkeypatch):
     monkeypatch.setenv("SAFEGUARD_ADMIN_KEY", "mod-secret")
     monkeypatch.setenv("SAFEGUARD_ALLOW_INSECURE_ADMIN", "0")
     store = SqliteReportStore(db_path=str(tmp_path / "r.db"), seed_file=None)
-    client = TestClient(create_app(report_store=store, enable_scheduler=False))
+    client = TestClient(create_app(report_store=store, auth_verifier=_header_test_auth, enable_scheduler=False))
 
     # Two nearby lighting reports within ~100m -> should cluster
-    client.post("/api/reports", json={
-        "category": "poor_lighting",
-        "description": "Lamp broken outside gate A",
-        "latitude": 18.5200,
-        "longitude": 73.8500,
-    })
-    client.post("/api/reports", json={
-        "category": "poor_lighting",
-        "description": "Very dark stretch at gate A",
-        "latitude": 18.5206,
-        "longitude": 73.8504,
-    })
+    client.post(
+        "/api/reports",
+        json={
+            "category": "poor_lighting",
+            "description": "Lamp broken outside gate A",
+            "latitude": 18.5200,
+            "longitude": 73.8500,
+        },
+        headers={"X-Test-User": "u1"},
+    )
+    client.post(
+        "/api/reports",
+        json={
+            "category": "poor_lighting",
+            "description": "Very dark stretch at gate A",
+            "latitude": 18.5206,
+            "longitude": 73.8504,
+        },
+        headers={"X-Test-User": "u2"},
+    )
     # One far-away report -> separate
-    client.post("/api/reports", json={
-        "category": "poor_lighting",
-        "description": "Dark bus stop far away",
-        "latitude": 18.5500,
-        "longitude": 73.8800,
-    })
+    client.post(
+        "/api/reports",
+        json={
+            "category": "poor_lighting",
+            "description": "Dark bus stop far away",
+            "latitude": 18.5500,
+            "longitude": 73.8800,
+        },
+        headers={"X-Test-User": "u3"},
+    )
 
     resp = client.get("/api/admin/reports", headers={"X-Admin-Key": "mod-secret"})
     assert resp.status_code == 200

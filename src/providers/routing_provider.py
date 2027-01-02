@@ -6,19 +6,39 @@ for SafeGuard's Safety Engine.
 """
 
 from abc import ABC, abstractmethod
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 import json
 import logging
 import math
 import os
-import urllib.error
-import urllib.request
+import threading
 from typing import Any, List, Optional, Tuple
+
+import httpx
 
 from src.models.route import Route
 from src.models.route_request import Coordinate, RouteRequest
 
 logger = logging.getLogger(__name__)
+
+_http_client_lock = threading.Lock()
+_shared_http_client: Optional[httpx.Client] = None
+
+
+def _get_shared_http_client() -> httpx.Client:
+    """Shared thread-safe httpx Client with persistent TCP/TLS keep-alive pooling."""
+    global _shared_http_client
+    with _http_client_lock:
+        if _shared_http_client is None or _shared_http_client.is_closed:
+            _shared_http_client = httpx.Client(
+                limits=httpx.Limits(
+                    max_keepalive_connections=12,
+                    max_connections=20,
+                    keepalive_expiry=60.0,
+                ),
+                follow_redirects=False,
+            )
+        return _shared_http_client
 
 
 class RoutingError(Exception):
@@ -67,6 +87,8 @@ class OSRMProvider(RoutingProvider):
     """
     Real routing provider integrating with Open Source Routing Machine (OSRM).
     Fetches real road network routes, alternative paths, geometry, distance, and duration.
+    Uses a shared keep-alive HTTP connection pool and runs detour queries in parallel
+    with the primary route lookup to cut end-to-end wait time.
     """
 
     DEFAULT_BASE_URL = "https://router.project-osrm.org"
@@ -84,17 +106,10 @@ class OSRMProvider(RoutingProvider):
         base_url: Optional[str] = None,
         timeout_seconds: float = 4.5,
         user_agent: str = "SafeGuard-Safety-Engine/1.0",
-        supported_profiles: Optional[List[str]] = None
+        supported_profiles: Optional[List[str]] = None,
+        overview: str = "full",
+        detour_timeout_seconds: float = 1.8,
     ):
-        """
-        Initialize OSRM routing provider.
-
-        Args:
-            base_url (str, optional): OSRM server URL. Defaults to env OSRM_BASE_URL or public demo.
-            timeout_seconds (float): Network request timeout.
-            user_agent (str): Request User-Agent header.
-            supported_profiles (list, optional): Explicit list of supported profiles for this instance.
-        """
         raw_url = (
             base_url
             or os.environ.get("OSRM_BASE_URL")
@@ -102,12 +117,12 @@ class OSRMProvider(RoutingProvider):
         )
         self.base_url = raw_url.rstrip("/")
         self.timeout_seconds = timeout_seconds
+        self.detour_timeout_seconds = min(timeout_seconds, detour_timeout_seconds)
         self.user_agent = user_agent
+        self.overview = overview if overview in ("full", "simplified") else "full"
 
         # Check provider profile capabilities honestly:
         # The public demo OSRM instance (router.project-osrm.org) ONLY hosts the car/driving profile.
-        # Walking and cycling are not supported by the public demo server.
-        # Self-hosted OSRM instances or custom setups can specify supported profiles explicitly.
         if supported_profiles is not None:
             self.supported_profiles = tuple(p.lower() for p in supported_profiles)
         elif self.base_url == self.DEFAULT_BASE_URL:
@@ -116,10 +131,6 @@ class OSRMProvider(RoutingProvider):
             self.supported_profiles = ("driving", "car", "walking", "foot", "cycling", "bike")
 
     def _resolve_profile(self, profile: str) -> str:
-        """
-        Map generic profile names to OSRM mode profiles while verifying provider capabilities.
-        Reports unsupported profiles honestly rather than returning deceptive routing data.
-        """
         prof_key = (profile or "driving").lower()
         if prof_key not in self.supported_profiles:
             if self.base_url == self.DEFAULT_BASE_URL:
@@ -145,40 +156,34 @@ class OSRMProvider(RoutingProvider):
             )
             alt_param = "false"
         else:
-            # OSRM coordinate syntax: {lon1},{lat1};{lon2},{lat2}
             coords_str = (
                 f"{request.origin.longitude:.6f},{request.origin.latitude:.6f};"
                 f"{request.destination.longitude:.6f},{request.destination.latitude:.6f}"
             )
             alt_param = "3" if request.alternatives else "false"
-        # Request full GeoJSON geometries so coordinates are exact
         return (
             f"{self.base_url}/route/v1/{mode}/{coords_str}"
-            f"?overview=full&geometries=geojson&alternatives={alt_param}&steps=false"
+            f"?overview={self.overview}&geometries=geojson&alternatives={alt_param}&steps=false"
         )
 
     def _fetch_osrm_routes(self, url: str, timeout_override: Optional[float] = None) -> List[Route]:
-        """Execute a single OSRM HTTP request and normalize returned Route objects."""
+        """Execute a single OSRM HTTP request using the pooled keep-alive client."""
         headers = {
             "User-Agent": self.user_agent,
-            "Accept": "application/json"
+            "Accept": "application/json",
         }
-
-        req = urllib.request.Request(url, headers=headers)
+        client = _get_shared_http_client()
+        timeout = timeout_override or self.timeout_seconds
         try:
-            with urllib.request.urlopen(req, timeout=timeout_override or self.timeout_seconds) as response:
-                status_code = response.getcode()
-                if status_code != 200:
-                    raise RoutingAPIError(f"OSRM returned HTTP status {status_code}")
-                raw_bytes = response.read()
-                data = json.loads(raw_bytes.decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            raise RoutingAPIError(f"OSRM HTTP error {exc.code}: {exc.reason}") from exc
-        except (urllib.error.URLError, TimeoutError) as exc:
+            response = client.get(url, headers=headers, timeout=timeout)
+            if response.status_code != 200:
+                raise RoutingAPIError(f"OSRM HTTP error {response.status_code}: {response.reason_phrase}")
+            data = response.json()
+        except httpx.RequestError as exc:
             raise RoutingConnectionError(
                 f"Failed to connect to OSRM routing provider at {self.base_url}: {exc}"
             ) from exc
-        except json.JSONDecodeError as exc:
+        except (json.JSONDecodeError, ValueError) as exc:
             raise RoutingAPIError(f"Invalid JSON response received from OSRM: {exc}") from exc
 
         code = data.get("code")
@@ -203,12 +208,11 @@ class OSRMProvider(RoutingProvider):
             geometry = r.get("geometry", {})
             geo_coords = geometry.get("coordinates", [])
 
-            normalized_coords = []
-            for point in geo_coords:
-                if isinstance(point, (list, tuple)) and len(point) >= 2:
-                    lon = float(point[0])
-                    lat = float(point[1])
-                    normalized_coords.append({"latitude": lat, "longitude": lon})
+            normalized_coords = [
+                {"latitude": float(point[1]), "longitude": float(point[0])}
+                for point in geo_coords
+                if isinstance(point, (list, tuple)) and len(point) >= 2
+            ]
 
             if len(normalized_coords) < 2:
                 raise RoutingAPIError("Routing provider returned incomplete route geometry.")
@@ -242,7 +246,7 @@ class OSRMProvider(RoutingProvider):
 
     @staticmethod
     def _detour_waypoints(origin: Coordinate, destination: Coordinate) -> List[Coordinate]:
-        """Compute left/right perpendicular midpoint detours to discover 3-5 distinct routes."""
+        """Compute perpendicular midpoint detours to discover 3-5 distinct routes in parallel."""
         dlat = destination.latitude - origin.latitude
         dlon = destination.longitude - origin.longitude
         chord = math.hypot(dlat, dlon)
@@ -255,7 +259,7 @@ class OSRMProvider(RoutingProvider):
         mid_lon = (origin.longitude + destination.longitude) / 2.0
 
         waypoints: List[Coordinate] = []
-        for scale in (0.20, -0.20, 0.35, -0.35):
+        for scale in (0.20, -0.20, 0.35):
             offset = max(0.0015, min(0.012, chord * abs(scale))) * (1 if scale > 0 else -1)
             cand_lat = max(-89.9, min(89.9, mid_lat + perp_lat * offset))
             cand_lon = max(-179.9, min(179.9, mid_lon + perp_lon * offset))
@@ -265,14 +269,50 @@ class OSRMProvider(RoutingProvider):
     def get_routes(self, request: RouteRequest) -> List[Route]:
         """
         Fetches up to `request.max_alternatives` (3-5) distinct route alternatives from OSRM.
-        When direct OSRM returns fewer than 3 routes, queries perpendicular detour waypoints
-        in parallel to surface additional real street alternatives.
+        Launches the primary request and perpendicular detour queries concurrently in one wave
+        so alternatives do not add a second sequential network round-trip.
         """
-        primary_routes = self._fetch_osrm_routes(self._build_url(request))
+        primary_url = self._build_url(request)
         if not request.alternatives:
-            return primary_routes[:1]
+            return self._fetch_osrm_routes(primary_url)[:1]
 
         limit = max(1, min(5, request.max_alternatives))
+        target_min = min(limit, 3)
+        waypoints = self._detour_waypoints(request.origin, request.destination) if limit > 1 else []
+
+        def _query_via(wp: Coordinate) -> List[Route]:
+            try:
+                return self._fetch_osrm_routes(
+                    self._build_url(request, via=wp),
+                    timeout_override=self.detour_timeout_seconds,
+                )
+            except RoutingError:
+                return []
+
+        if not waypoints:
+            primary_routes = self._fetch_osrm_routes(primary_url)
+            detour_batches: List[List[Route]] = []
+        else:
+            pool = ThreadPoolExecutor(max_workers=1 + len(waypoints))
+            try:
+                primary_future = pool.submit(self._fetch_osrm_routes, primary_url)
+                detour_futures = [pool.submit(_query_via, wp) for wp in waypoints]
+                primary_routes = primary_future.result()
+
+                unique_preview = {self._route_signature(r) for r in primary_routes}
+                detour_batches = []
+                if len(unique_preview) < target_min:
+                    for fut in detour_futures:
+                        try:
+                            detour_batches.append(fut.result(timeout=self.detour_timeout_seconds))
+                        except (FutureTimeoutError, RoutingError):
+                            continue
+                else:
+                    for fut in detour_futures:
+                        fut.cancel()
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)
+
         unique: List[Route] = []
         seen = set()
         for r in primary_routes:
@@ -281,42 +321,27 @@ class OSRMProvider(RoutingProvider):
                 seen.add(sig)
                 unique.append(r)
 
-        target_min = min(limit, 3)
         if len(unique) < target_min:
-            waypoints = self._detour_waypoints(request.origin, request.destination)
-            if waypoints:
-                def _query_via(wp: Coordinate) -> List[Route]:
-                    try:
-                        return self._fetch_osrm_routes(
-                            self._build_url(request, via=wp),
-                            timeout_override=min(self.timeout_seconds, 2.5),
-                        )
-                    except RoutingError:
-                        return []
-
-                with ThreadPoolExecutor(max_workers=min(4, len(waypoints))) as pool:
-                    for batch in pool.map(_query_via, waypoints):
-                        for r in batch:
-                            sig = self._route_signature(r)
-                            if sig not in seen:
-                                seen.add(sig)
-                                unique.append(r)
-                                if len(unique) >= limit:
-                                    break
+            for batch in detour_batches:
+                for r in batch:
+                    sig = self._route_signature(r)
+                    if sig not in seen:
+                        seen.add(sig)
+                        unique.append(r)
                         if len(unique) >= limit:
                             break
+                if len(unique) >= limit:
+                    break
 
-        result: List[Route] = []
-        for idx, r in enumerate(unique[:limit]):
-            result.append(
-                Route(
-                    route_id=f"route_{idx + 1}",
-                    distance_km=r.distance_km,
-                    duration_minutes=r.duration_minutes,
-                    coordinates=r.coordinates,
-                )
+        return [
+            Route(
+                route_id=f"route_{idx + 1}",
+                distance_km=r.distance_km,
+                duration_minutes=r.duration_minutes,
+                coordinates=r.coordinates,
             )
-        return result
+            for idx, r in enumerate(unique[:limit])
+        ]
 
 
 class MockRoutingProvider(RoutingProvider):
@@ -339,7 +364,6 @@ class MockRoutingProvider(RoutingProvider):
         if self.routes_to_return:
             return self.routes_to_return
 
-        # Generate 4 deterministic distinct alternative routes connecting origin & destination
         lat1, lon1 = request.origin.latitude, request.origin.longitude
         lat2, lon2 = request.destination.latitude, request.destination.longitude
         mid_lat = (lat1 + lat2) / 2

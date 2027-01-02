@@ -11,6 +11,7 @@ import logging
 import os
 import sqlite3
 import threading
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from src.models.community_report import CommunityReport, ReviewStatus
@@ -46,6 +47,7 @@ class SqliteReportStore:
 
     def _init_schema(self) -> None:
         with self._lock:
+            self._conn.execute("PRAGMA foreign_keys = ON")
             self._conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS community_reports (
@@ -54,6 +56,21 @@ class SqliteReportStore:
                     payload_json TEXT NOT NULL
                 )
                 """
+            )
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS report_votes (
+                    report_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    vote TEXT NOT NULL CHECK (vote IN ('still_issue', 'fixed')),
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (report_id, user_id),
+                    FOREIGN KEY (report_id) REFERENCES community_reports(report_id) ON DELETE CASCADE
+                )
+                """
+            )
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_report_votes_report_id ON report_votes (report_id)"
             )
             self._conn.commit()
 
@@ -145,6 +162,7 @@ class SqliteReportStore:
         radius_km: Optional[float] = None,
         time_window: Optional[str] = None,
         since_iso: Optional[str] = None,
+        viewer_user_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         reports = self.list_reports(
             status=status,
@@ -155,7 +173,29 @@ class SqliteReportStore:
             time_window=time_window,
             since_iso=since_iso,
         )
-        return [r.to_public_dict() for r in reports]
+        votes_map = self.get_user_votes_map(viewer_user_id) if viewer_user_id else {}
+        return [r.to_public_dict(user_vote=votes_map.get(r.report_id)) for r in reports]
+
+    def get_user_votes_map(self, user_id: str) -> Dict[str, str]:
+        """Return `{report_id: vote}` for a signed-in user in one indexed query."""
+        if not user_id:
+            return {}
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT report_id, vote FROM report_votes WHERE user_id = ?",
+                (user_id,),
+            ).fetchall()
+            return {row["report_id"]: row["vote"] for row in rows}
+
+    def get_user_vote(self, report_id: str, user_id: str) -> Optional[str]:
+        if not user_id:
+            return None
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT vote FROM report_votes WHERE report_id = ? AND user_id = ?",
+                (report_id, user_id),
+            ).fetchone()
+            return row["vote"] if row else None
 
     def update_review_status(
         self,
@@ -181,21 +221,52 @@ class SqliteReportStore:
             self._conn.commit()
             return report
 
-    def record_vote(self, report_id: str, vote: str) -> Optional[CommunityReport]:
-        """Increment `still_issue_votes` or `fixed_votes` on an existing report."""
+    def record_vote(self, report_id: str, vote: str, user_id: str) -> Optional[CommunityReport]:
+        """
+        Atomically record or switch a signed-in user's single vote ('still_issue' or 'fixed').
+        Idempotent when repeating the same vote so rapid clicking never inflates counts.
+        """
+        if not user_id:
+            raise ValueError("A signed-in user_id is required to vote.")
+        now_iso = datetime.now(timezone.utc).isoformat()
         with self._lock:
             report = self.get_report(report_id)
             if not report:
                 return None
+            existing_row = self._conn.execute(
+                "SELECT vote FROM report_votes WHERE report_id = ? AND user_id = ?",
+                (report_id, user_id),
+            ).fetchone()
+            prev_vote = existing_row["vote"] if existing_row else None
+            if prev_vote == vote:
+                report.vote_changed = False
+                return report
+
+            if prev_vote == "fixed":
+                report.fixed_votes = max(0, int(report.fixed_votes) - 1)
+            elif prev_vote == "still_issue":
+                report.still_issue_votes = max(0, int(report.still_issue_votes) - 1)
+
             if vote == "fixed":
-                report.fixed_votes += 1
+                report.fixed_votes = int(report.fixed_votes) + 1
             else:
-                report.still_issue_votes += 1
+                report.still_issue_votes = int(report.still_issue_votes) + 1
+
+            self._conn.execute(
+                """
+                INSERT INTO report_votes (report_id, user_id, vote, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(report_id, user_id)
+                DO UPDATE SET vote = excluded.vote, updated_at = excluded.updated_at
+                """,
+                (report_id, user_id, vote, now_iso),
+            )
             self._conn.execute(
                 "UPDATE community_reports SET payload_json = ? WHERE report_id = ?",
                 (json.dumps(report.to_dict()), report_id),
             )
             self._conn.commit()
+            report.vote_changed = True
             return report
 
     def get_summary(
@@ -218,5 +289,6 @@ class SqliteReportStore:
 
     def clear(self) -> None:
         with self._lock:
+            self._conn.execute("DELETE FROM report_votes")
             self._conn.execute("DELETE FROM community_reports")
             self._conn.commit()

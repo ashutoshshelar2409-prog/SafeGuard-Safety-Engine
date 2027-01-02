@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from src.api.app import create_app
+from src.api.auth import ClerkUser
 from src.models.community_report import CommunityReport, ReviewStatus
 from src.processing.dataset_updater import DatasetUpdater, compute_freshness_summary, deduplicate_rows
 from src.providers.mock_routing_provider import MockRoutingProvider
@@ -224,6 +225,9 @@ def test_server_freshness_confidence_and_sse_on_verification(monkeypatch):
     app = create_app(
         report_store=ReportStore(persistence_file=None, seed_file=None),
         routing_provider=MockRoutingProvider(),
+        auth_verifier=lambda _req, required=True, include_profile=False: ClerkUser(
+            user_id="user_sse_1", name="SSE Tester", email="sse@example.com"
+        ),
         enable_scheduler=False,
     )
     client = TestClient(app)

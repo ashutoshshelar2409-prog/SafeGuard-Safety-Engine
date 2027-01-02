@@ -8,7 +8,12 @@ from typing import Optional
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse
 
-from src.api.auth import ApiError, is_admin_authorized
+from src.api.auth import (
+    ApiError,
+    is_admin_authorized,
+    optional_clerk_user,
+    require_clerk_user,
+)
 from src.api.routes_routing import _read_json_object
 from src.processing.report_validation import ReportValidationError
 from src.services.report_analysis import find_duplicate_clusters
@@ -97,6 +102,7 @@ async def classify_report_text(request: Request):
 @router.get("/reports")
 def list_public_reports(request: Request):
     report_svc = request.app.state.report_service
+    viewer = optional_clerk_user(request)
     params = request.query_params
     lat, lon, radius_km = _parse_spatial_params(request)
     reports = report_svc.get_public_reports(
@@ -106,16 +112,24 @@ def list_public_reports(request: Request):
         lon=lon,
         radius_km=radius_km,
         time_window=params.get("time_window"),
+        viewer_user_id=viewer.user_id if viewer else None,
     )
     return {"status": "success", "count": len(reports), "reports": reports}
 
 
 @router.post("/reports", status_code=201)
 async def submit_report(request: Request):
+    user = require_clerk_user(request, include_profile=True)
+    limiter = getattr(request.app.state, "report_limiter", None)
+    if limiter is not None:
+        limiter.check(f"user:{user.user_id}", "report submissions", limit=5, window_seconds=600.0)
+        client_host = request.client.host if request.client else "unknown"
+        limiter.check(f"ip:{client_host}", "report submissions", limit=10, window_seconds=600.0)
+
     body = await _read_json_object(request, max_bytes=_MAX_REPORT_BODY_BYTES)
     report_svc = request.app.state.report_service
     try:
-        report, meta = report_svc.submit_report(body)
+        report, meta = report_svc.submit_report(body, reporter=user.to_reporter_dict())
     except ReportValidationError as exc:
         raise ApiError(400, str(exc), errors=exc.errors)
     return {
@@ -177,28 +191,40 @@ async def review_report(report_id: str, request: Request):
 
 @router.post("/reports/{report_id}/vote")
 async def vote_report(report_id: str, request: Request):
+    user = require_clerk_user(request, include_profile=False)
+    limiter = getattr(request.app.state, "report_limiter", None)
+    if limiter is not None:
+        limiter.check(f"user:{user.user_id}", "votes", limit=20, window_seconds=60.0)
+
     body = await _read_json_object(request, max_bytes=4096)
     report_svc = request.app.state.report_service
     try:
-        updated = report_svc.vote_on_report(report_id, str(body.get("vote", "")))
+        result = report_svc.vote_on_report(report_id, str(body.get("vote", "")), user_id=user.user_id)
     except ReportValidationError as exc:
         raise ApiError(400, str(exc), errors=exc.errors)
-    if not updated:
+    if not result:
         raise ApiError(404, f"Verified report '{report_id}' not found.")
 
-    routing_svc = getattr(request.app.state, "routing_service", None)
-    if routing_svc is not None:
-        routing_svc.invalidate_cache()
-    event_bus = getattr(request.app.state, "event_bus", None)
-    if event_bus is not None:
-        status_note = "marked resolved by walkers" if updated.get("is_resolved") else "community vote updated"
-        event_bus.publish("report_verified", {
-            "report_id": report_id,
-            "summary": f"{updated.get('category_label', 'Report')} {status_note}",
-            "is_resolved": bool(updated.get("is_resolved")),
-        })
+    updated, vote_changed = result
+    if vote_changed:
+        routing_svc = getattr(request.app.state, "routing_service", None)
+        if routing_svc is not None:
+            routing_svc.invalidate_cache()
+        event_bus = getattr(request.app.state, "event_bus", None)
+        if event_bus is not None:
+            status_note = "marked resolved by walkers" if updated.get("is_resolved") else "community vote updated"
+            event_bus.publish("report_verified", {
+                "report_id": report_id,
+                "summary": f"{updated.get('category_label', 'Report')} {status_note}",
+                "is_resolved": bool(updated.get("is_resolved")),
+            })
 
-    return {"status": "success", "report": updated}
+    return {
+        "status": "success",
+        "report": updated,
+        "vote_changed": vote_changed,
+        "user_vote": updated.get("user_vote"),
+    }
 
 
 @router.get("/uploads/{filename}")

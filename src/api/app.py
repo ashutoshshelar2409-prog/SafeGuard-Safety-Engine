@@ -15,7 +15,8 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from src.api.auth import ApiError
+from src.api.auth import ApiError, SlidingWindowLimiter
+from src.api.routes_crime_stats import router as crime_stats_router
 from src.api.routes_events import router as events_router
 from src.api.routes_journeys import router as journeys_router
 from src.api.routes_reports import router as reports_router
@@ -23,6 +24,7 @@ from src.api.routes_routing import router as routing_router
 from src.processing.dataset_updater import DatasetUpdater
 from src.providers.routing_provider import RoutingProvider
 from src.services.community_service import CommunityReportService
+from src.services.crime_context_service import CrimeContextService
 from src.services.event_bus import EventBus
 from src.services.journey_service import JourneyService
 from src.services.routing_service import RoutingService
@@ -71,6 +73,7 @@ def create_app(
     routing_service: Optional[RoutingService] = None,
     routing_provider: Optional[RoutingProvider] = None,
     journey_service: Optional[JourneyService] = None,
+    auth_verifier: Optional[object] = None,
     data_dir: str = "data/raw",
     enable_scheduler: Optional[bool] = None,
 ) -> FastAPI:
@@ -144,6 +147,9 @@ def create_app(
     app.state.routing_service = routing_svc
     app.state.event_bus = event_bus
     app.state.scheduler = None
+    app.state.auth_verifier = auth_verifier
+    app.state.report_limiter = SlidingWindowLimiter()
+    app.state.crime_context_service = CrimeContextService()
     app.state.journey_service = journey_service or JourneyService(
         store=SqliteJourneyStore(),
         event_bus=event_bus,
@@ -203,8 +209,9 @@ def create_app(
     for r in (routing_router, reports_router, events_router):
         app.include_router(r, prefix="/api")
         app.include_router(r)
-    # Safe Journey Guardian routes are versioned under /api only
+    # Safe Journey Guardian & NCRB crime context routes are versioned under /api only
     app.include_router(journeys_router, prefix="/api")
+    app.include_router(crime_stats_router, prefix="/api")
 
     # Serve built React frontend (web/) if present
     web_root = os.path.abspath("web")

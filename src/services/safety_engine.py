@@ -28,6 +28,7 @@ from src.processing.validation import (
 from src.processing.cleaning import clean_dataset
 from src.models.community_report import CommunityReport, ReviewStatus
 from src.processing.route_processing import (
+    downsample_coordinates,
     filter_data_near_route,
     filter_reports_near_route,
     route_length_km,
@@ -171,6 +172,7 @@ class SafetyEngine:
         route_input: Union[Route, Dict[str, Any], str],
         night_mode: bool = False,
         custom_weights: Optional[Dict[str, float]] = None,
+        community_reports: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         """
         Analyzes route safety and returns structured JSON output.
@@ -191,17 +193,20 @@ class SafetyEngine:
         else:
             raise ValueError("Invalid route_input provided. Expected Route object, dict, or JSON file path.")
 
+        scoring_coords = downsample_coordinates(route.coordinates, max_points=80)
+        reports_snapshot = community_reports if community_reports is not None else self._current_reports()
+
         with self._data_lock:
             # Ensure safety data is loaded
             is_empty = (self.crime_df.empty if HAS_PANDAS else len(self.crime_df) == 0)
             if is_empty and os.path.exists(os.path.join(self.data_dir, "crime.csv")):
                 self.load_data()
 
-            # Step 1: Filter safety data near the route buffer
-            nearby_crime = filter_data_near_route(route.coordinates, self.crime_df, radius_km=1.0)
-            nearby_lighting = filter_data_near_route(route.coordinates, self.lighting_df, radius_km=1.0)
-            nearby_infra = filter_data_near_route(route.coordinates, self.infrastructure_df, radius_km=1.0)
-            nearby_community = filter_reports_near_route(route.coordinates, self._current_reports(), radius_km=1.0)
+            # Step 1: Filter safety data near the route buffer (with bbox pre-filter & downsampled polyline)
+            nearby_crime = filter_data_near_route(scoring_coords, self.crime_df, radius_km=1.0)
+            nearby_lighting = filter_data_near_route(scoring_coords, self.lighting_df, radius_km=1.0)
+            nearby_infra = filter_data_near_route(scoring_coords, self.infrastructure_df, radius_km=1.0)
+            nearby_community = filter_reports_near_route(scoring_coords, reports_snapshot, radius_km=1.0)
             emergency_df = self.emergency_df
 
         # Track data availability separately for each factor (do not assume missing data = safe)
@@ -253,7 +258,7 @@ class SafetyEngine:
                 darkness_reports=nearby_community,
             ),
             "crime": calculate_crime_score(nearby_crime, route_km=route_km),
-            "emergency_access": calculate_emergency_score(route.coordinates, emergency_df),
+            "emergency_access": calculate_emergency_score(scoring_coords, emergency_df),
             "infrastructure": calculate_infrastructure_score(nearby_infra),
             "community": calculate_community_score(nearby_community, route_km=route_km)
         }
@@ -271,11 +276,12 @@ class SafetyEngine:
         segment_coords_list = segment_route_coordinates(route.coordinates, segment_length_km=0.3)
         segments: List[Dict[str, Any]] = []
         for idx, seg_coords in enumerate(segment_coords_list, start=1):
+            seg_scoring_coords = downsample_coordinates(seg_coords, max_points=24)
             seg_len = max(route_length_km(seg_coords), 0.1)
-            seg_crime = filter_data_near_route(seg_coords, nearby_crime, radius_km=0.4)
-            seg_light = filter_data_near_route(seg_coords, nearby_lighting, radius_km=0.4)
-            seg_infra = filter_data_near_route(seg_coords, nearby_infra, radius_km=0.4)
-            seg_comm = filter_reports_near_route(seg_coords, nearby_community, radius_km=0.4)
+            seg_crime = filter_data_near_route(seg_scoring_coords, nearby_crime, radius_km=0.4)
+            seg_light = filter_data_near_route(seg_scoring_coords, nearby_lighting, radius_km=0.4)
+            seg_infra = filter_data_near_route(seg_scoring_coords, nearby_infra, radius_km=0.4)
+            seg_comm = filter_reports_near_route(seg_scoring_coords, nearby_community, radius_km=0.4)
             seg_breakdown = {
                 "lighting": calculate_lighting_score(
                     seg_light,
@@ -283,7 +289,7 @@ class SafetyEngine:
                     darkness_reports=seg_comm,
                 ),
                 "crime": calculate_crime_score(seg_crime, route_km=max(seg_len, 0.5)),
-                "emergency_access": calculate_emergency_score(seg_coords, emergency_df),
+                "emergency_access": calculate_emergency_score(seg_scoring_coords, emergency_df),
                 "infrastructure": calculate_infrastructure_score(seg_infra),
                 "community": calculate_community_score(seg_comm, route_km=max(seg_len, 0.5)),
             }

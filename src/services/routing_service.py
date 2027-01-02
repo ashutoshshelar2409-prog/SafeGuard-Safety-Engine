@@ -16,6 +16,7 @@ from src.providers.routing_provider import RoutingProvider, OSRMProvider
 from src.services.safety_engine_adapter import SafetyEngineAdapter
 from src.services.route_ranking import RouteRankingService
 from src.services.route_annotations import annotate_routes
+from src.services.crime_context_service import CrimeContextService
 from src.processing.dataset_updater import compute_freshness_summary
 
 logger = logging.getLogger(__name__)
@@ -50,17 +51,36 @@ class RoutingService:
         self.walking_provider = provider or OSRMProvider(
             base_url=os.environ.get("OSRM_WALKING_BASE_URL") or "https://routing.openstreetmap.de/routed-foot",
             supported_profiles=["walking", "foot"],
+            timeout_seconds=3.5,
+            detour_timeout_seconds=1.8,
+            overview="simplified",
         )
         self.adapter = adapter or SafetyEngineAdapter(data_dir=data_dir)
         self.ranking_service = ranking_service or RouteRankingService()
         self._route_cache_lock = threading.Lock()
         self._route_cache: Dict[Tuple, Tuple[float, List[Route]]] = {}
-        self._route_cache_ttl = 120.0
+        self._route_cache_ttl = 600.0
+        self._freshness_cache: Tuple[float, Optional[Dict[str, Any]]] = (0.0, None)
+        self._freshness_cache_ttl = 60.0
+        self.crime_context_service = CrimeContextService()
 
     def invalidate_cache(self) -> None:
-        """Clear cached OSRM/route results when underlying safety data changes."""
+        """Clear cached OSRM/route results and freshness summary when safety data changes."""
         with self._route_cache_lock:
             self._route_cache.clear()
+            self._freshness_cache = (0.0, None)
+
+    def _get_freshness_fast(self) -> Dict[str, Any]:
+        """Cache dataset freshness metadata for 60s to avoid disk reads on every route request."""
+        now = time.monotonic()
+        with self._route_cache_lock:
+            ts, cached = self._freshness_cache
+            if cached is not None and (now - ts) < self._freshness_cache_ttl:
+                return cached
+        fresh = compute_freshness_summary(self.adapter.data_dir)
+        with self._route_cache_lock:
+            self._freshness_cache = (now, fresh)
+        return fresh
 
     @staticmethod
     def _build_confidence_indicator(
@@ -94,10 +114,10 @@ class RoutingService:
 
         key = (
             provider.base_url,
-            round(request.origin.latitude, 5),
-            round(request.origin.longitude, 5),
-            round(request.destination.latitude, 5),
-            round(request.destination.longitude, 5),
+            round(request.origin.latitude, 4),
+            round(request.origin.longitude, 4),
+            round(request.destination.latitude, 4),
+            round(request.destination.longitude, 4),
             request.profile,
             bool(request.alternatives),
             request.max_alternatives,
@@ -111,7 +131,7 @@ class RoutingService:
         routes = provider.get_routes(request)
         if routes:
             with self._route_cache_lock:
-                if len(self._route_cache) > 128:
+                if len(self._route_cache) > 512:
                     self._route_cache.clear()
                 self._route_cache[key] = (now, routes)
         return routes
@@ -146,10 +166,11 @@ class RoutingService:
         if not routes:
             raise ValueError("No routes returned by provider.")
 
-        # Step 3: Analyze each route through SafetyEngineAdapter
+        # Step 3: Fetch verified community reports once, then analyze each route
+        community_reports = self.adapter.engine._current_reports()
         evaluated_routes: List[EvaluatedRoute] = []
         for route in routes:
-            kwargs: Dict[str, Any] = {}
+            kwargs: Dict[str, Any] = {"community_reports": community_reports}
             if request.night_mode:
                 kwargs["night_mode"] = True
             if request.weights is not None:
@@ -177,16 +198,19 @@ class RoutingService:
             criterion=preferred_ranking
         )
 
-        # Step 6: Annotate routes with nearby community report observations & help spots
-        community_reports = self.adapter.engine._current_reports()
+        # Step 6: Annotate routes reusing the single verified report snapshot
         lighting_data = getattr(self.adapter.engine, "lighting_df", None)
         emergency_data = getattr(self.adapter.engine, "emergency_df", None)
         annotate_routes(ordered_routes, community_reports, lighting_data, emergency_data=emergency_data,
                         walking=walking and not provider.is_demo)
 
         # Step 7: Identify designated winners for frontend badges
-        freshness = compute_freshness_summary(self.adapter.data_dir)
+        freshness = self._get_freshness_fast()
         confidence = self._build_confidence_indicator(ordered_routes, freshness)
+        city_crime_context = self.crime_context_service.find_nearest_city_context(
+            request.origin.latitude,
+            request.origin.longitude,
+        )
         return {
             "status": "success",
             "query": {
@@ -205,6 +229,7 @@ class RoutingService:
             },
             "data_freshness": freshness,
             "confidence": confidence,
+            "city_crime_context": city_crime_context,
             "disclaimer": (
                 "SafeGuard safety scores are contextual analytical estimates based on available historical "
                 "and environmental datasets and do not guarantee personal safety."
@@ -235,9 +260,10 @@ class RoutingService:
             else:
                 raise TypeError(f"Invalid route type: {type(r)}")
 
+        community_reports = self.adapter.engine._current_reports()
         evaluated_routes: List[EvaluatedRoute] = []
         for route in parsed_routes:
-            kwargs: Dict[str, Any] = {}
+            kwargs: Dict[str, Any] = {"community_reports": community_reports}
             if night_mode:
                 kwargs["night_mode"] = True
             if weights is not None:
@@ -262,13 +288,12 @@ class RoutingService:
             criterion=preferred_ranking
         )
 
-        # Annotate routes with nearby community report observations & help spots
-        community_reports = self.adapter.engine._current_reports()
+        # Annotate routes reusing the single verified report snapshot
         lighting_data = getattr(self.adapter.engine, "lighting_df", None)
         emergency_data = getattr(self.adapter.engine, "emergency_df", None)
         annotate_routes(ordered_routes, community_reports, lighting_data, emergency_data=emergency_data)
 
-        freshness = compute_freshness_summary(self.adapter.data_dir)
+        freshness = self._get_freshness_fast()
         confidence = self._build_confidence_indicator(ordered_routes, freshness)
         return {
             "status": "success",

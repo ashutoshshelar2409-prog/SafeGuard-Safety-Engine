@@ -14,7 +14,8 @@ from src.storage.report_store import DuplicateReportIdError, ReportStore
 
 _COLUMNS = """report_id, description, category, latitude, longitude, incident_time,
               submission_timestamp, review_status, severity, classification_result,
-              possible_duplicate_of, metadata, verified_at, image_url"""
+              possible_duplicate_of, metadata, verified_at, image_url,
+              still_issue_votes, fixed_votes, reporter_user_id, reporter_name, reporter_email"""
 
 
 class PostgresReportStore(ReportStore):
@@ -60,7 +61,21 @@ class PostgresReportStore(ReportStore):
                     cur.execute(f"ALTER TABLE reports ALTER COLUMN {column} TYPE TEXT USING {column}::text")
             cur.execute("ALTER TABLE reports ADD COLUMN IF NOT EXISTS image_url TEXT")
             cur.execute("ALTER TABLE reports ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ")
+            cur.execute("ALTER TABLE reports ADD COLUMN IF NOT EXISTS still_issue_votes INTEGER NOT NULL DEFAULT 0")
+            cur.execute("ALTER TABLE reports ADD COLUMN IF NOT EXISTS fixed_votes INTEGER NOT NULL DEFAULT 0")
+            cur.execute("ALTER TABLE reports ADD COLUMN IF NOT EXISTS reporter_user_id TEXT")
+            cur.execute("ALTER TABLE reports ADD COLUMN IF NOT EXISTS reporter_name TEXT")
+            cur.execute("ALTER TABLE reports ADD COLUMN IF NOT EXISTS reporter_email TEXT")
             cur.execute("ALTER TABLE reports ADD COLUMN IF NOT EXISTS the_geom geometry(Point,4326)")
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS report_votes (
+                    report_id TEXT NOT NULL REFERENCES reports(report_id) ON DELETE CASCADE,
+                    user_id TEXT NOT NULL,
+                    vote VARCHAR(20) NOT NULL CHECK (vote IN ('still_issue', 'fixed')),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    PRIMARY KEY (report_id, user_id)
+                )
+            """)
             cur.execute("""CREATE INDEX IF NOT EXISTS reports_geography_idx
                            ON reports USING gist ((the_geom::geography))""")
             cur.execute("CREATE INDEX IF NOT EXISTS idx_reports_review_status ON reports (review_status)")
@@ -83,7 +98,7 @@ class PostgresReportStore(ReportStore):
         with self._cursor() as cur:
             cur.execute(f"""
                 INSERT INTO reports ({_COLUMNS}, the_geom)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
                         ST_SetSRID(ST_MakePoint(%s,%s),4326))
                 ON CONFLICT (report_id) DO NOTHING RETURNING report_id
             """, (report.report_id, report.description, report.category, report.latitude,
@@ -91,6 +106,8 @@ class PostgresReportStore(ReportStore):
                   report.review_status.value, report.severity,
                   Json(classification.to_dict()) if classification else None,
                   report.possible_duplicate_of, Json(report.metadata), report.verified_at, report.image_url,
+                  int(report.still_issue_votes), int(report.fixed_votes),
+                  report.reporter_user_id, report.reporter_name, report.reporter_email,
                   report.longitude, report.latitude))
             if cur.fetchone() is None:
                 raise DuplicateReportIdError(report.report_id)
@@ -143,8 +160,66 @@ class PostgresReportStore(ReportStore):
             cur.execute("SELECT COUNT(*) AS total FROM reports")
             return cur.fetchone()["total"]
 
+    def list_public_reports(self, status=None, category=None, lat=None, lon=None, radius_km=None,
+                            time_window=None, since_iso=None, viewer_user_id=None):
+        reports = self.list_reports(status=status, category=category, lat=lat, lon=lon,
+                                    radius_km=radius_km, time_window=time_window, since_iso=since_iso)
+        votes_map = self.get_user_votes_map(viewer_user_id) if viewer_user_id else {}
+        return [r.to_public_dict(user_vote=votes_map.get(r.report_id)) for r in reports]
+
+    def get_user_votes_map(self, user_id):
+        if not user_id:
+            return {}
+        with self._cursor() as cur:
+            cur.execute("SELECT report_id, vote FROM report_votes WHERE user_id = %s", (user_id,))
+            return {row["report_id"]: row["vote"] for row in cur.fetchall()}
+
+    def get_user_vote(self, report_id, user_id):
+        if not user_id:
+            return None
+        with self._cursor() as cur:
+            cur.execute("SELECT vote FROM report_votes WHERE report_id = %s AND user_id = %s",
+                        (report_id, user_id))
+            row = cur.fetchone()
+            return row["vote"] if row else None
+
+    def record_vote(self, report_id, vote, user_id):
+        if not user_id:
+            raise ValueError("A signed-in user_id is required to vote.")
+        with self._cursor() as cur:
+            cur.execute(f"SELECT {_COLUMNS} FROM reports WHERE report_id = %s FOR UPDATE", (report_id,))
+            report = self._decode(cur.fetchone())
+            if report is None:
+                return None
+            cur.execute("SELECT vote FROM report_votes WHERE report_id = %s AND user_id = %s FOR UPDATE",
+                        (report_id, user_id))
+            prev_row = cur.fetchone()
+            prev_vote = prev_row["vote"] if prev_row else None
+            if prev_vote == vote:
+                report.vote_changed = False
+                return report
+            if prev_vote == "fixed":
+                report.fixed_votes = max(0, int(report.fixed_votes) - 1)
+            elif prev_vote == "still_issue":
+                report.still_issue_votes = max(0, int(report.still_issue_votes) - 1)
+            if vote == "fixed":
+                report.fixed_votes = int(report.fixed_votes) + 1
+            else:
+                report.still_issue_votes = int(report.still_issue_votes) + 1
+            cur.execute("""
+                INSERT INTO report_votes (report_id, user_id, vote, updated_at)
+                VALUES (%s, %s, %s, NOW())
+                ON CONFLICT (report_id, user_id)
+                DO UPDATE SET vote = EXCLUDED.vote, updated_at = NOW()
+            """, (report_id, user_id, vote))
+            cur.execute("UPDATE reports SET still_issue_votes = %s, fixed_votes = %s WHERE report_id = %s",
+                        (report.still_issue_votes, report.fixed_votes, report_id))
+            report.vote_changed = True
+            return report
+
     def clear(self):
         with self._cursor() as cur:
+            cur.execute("DELETE FROM report_votes")
             cur.execute("DELETE FROM reports")
 
     def close(self):

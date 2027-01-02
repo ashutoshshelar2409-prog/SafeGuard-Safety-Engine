@@ -1765,6 +1765,47 @@ details.why-details summary::-webkit-details-marker {
   flex-wrap: wrap;
 }
 
+.vote-btn-active {
+  background: var(--brand-soft) !important;
+  border-color: var(--brand) !important;
+  color: var(--brand) !important;
+  font-weight: 700;
+}
+
+.report-vote-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.report-signed-in-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  background: var(--positive-soft);
+  border: 1px solid color-mix(in srgb, var(--positive) 30%, transparent);
+  border-radius: var(--radius-sm);
+  padding: 7px 10px;
+}
+
+.report-signed-in-chip svg {
+  color: var(--positive);
+  flex-shrink: 0;
+}
+
+.report-signin-gate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+  padding: 12px 0;
+}
+
 /* ── 8. Native Dialogs & Report Modal ──────────────────────────────────────── */
 dialog.safora-dialog {
   width: min(520px, calc(100vw - 24px));
@@ -2197,6 +2238,24 @@ dialog.safora-dialog::backdrop {
   border: 1px solid var(--brand-border);
   font-size: var(--text-xs);
   color: var(--text-secondary);
+}
+
+.admin-reporter-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted, var(--surface));
+  border: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.admin-reporter-row svg {
+  color: var(--brand);
+  flex-shrink: 0;
 }
 
 .admin-ai-box svg {
@@ -2755,4 +2814,207 @@ dialog.safora-dialog::backdrop {
   .jrn-factor-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* ── 13. NCRB Crime Ratio Context & Explorer ───────────────────────────────── */
+.crime-context-card {
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.crime-context-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.crime-context-title {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 700;
+  color: var(--text);
+}
+
+.crime-ratio-pill {
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.crime-ratio-pill.low {
+  color: var(--positive);
+  background: var(--positive-soft);
+  border-color: var(--positive-border);
+}
+
+.crime-ratio-pill.moderate {
+  color: var(--warning);
+  background: var(--warning-soft);
+  border-color: var(--warning-border);
+}
+
+.crime-ratio-pill.high {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+}
+
+.crime-mini-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.crime-mini-tile {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.crime-mini-label {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.crime-mini-val {
+  font-size: var(--text-sm);
+  color: var(--text);
+}
+
+.crime-mini-val small {
+  font-size: 0.68rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.crime-meta-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.crime-trend {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.crime-caveat {
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 0.72rem;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.crime-caveat svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.crime-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.crime-table-wrap {
+  overflow: hidden;
+}
+
+.crime-table-scroll {
+  overflow-x: auto;
+  max-height: 460px;
+}
+
+.crime-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.crime-table th,
+.crime-table td {
+  padding: 10px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.crime-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-muted);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--text-secondary);
+  z-index: 2;
+}
+
+.crime-table th.num,
+.crime-table td.num {
+  text-align: right;
+}
+
+.crime-sub-state {
+  font-size: 0.72rem;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.crime-bar-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 180px;
+}
+
+.crime-bar-track {
+  flex: 1;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: var(--bg-subtle);
+  overflow: hidden;
+}
+
+.crime-bar-fill {
+  height: 100%;
+  border-radius: var(--radius-full);
+}
+
+.crime-bar-fill.low {
+  background: var(--positive);
+}
+
+.crime-bar-fill.moderate {
+  background: var(--warning);
+}
+
+.crime-bar-fill.high {
+  background: var(--danger);
+}
+
+.crime-bar-ratio {
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--text-secondary);
+  min-width: 44px;
+  text-align: right;
 }

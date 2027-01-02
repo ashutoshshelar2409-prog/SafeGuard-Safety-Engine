@@ -14,7 +14,8 @@ Limitations:
 
 Privacy Safeguards:
 -------------------
-- No unnecessary PII (reporter email, phone number, name, device identifiers) is collected.
+- Submitter identity (`reporter_user_id`, `reporter_name`, `reporter_email`) is stored strictly
+  for authorized moderator accountability and anti-spam enforcement.
 - Public query endpoints exclusively export sanitized dictionaries via `to_public_dict()`.
 """
 
@@ -154,7 +155,8 @@ class ReportStore:
         lon: Optional[float] = None,
         radius_km: Optional[float] = None,
         time_window: Optional[str] = None,
-        since_iso: Optional[str] = None
+        since_iso: Optional[str] = None,
+        viewer_user_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Lists public-sanitized reports ensuring reporter privacy."""
         reports = self.list_reports(
@@ -166,7 +168,7 @@ class ReportStore:
             time_window=time_window,
             since_iso=since_iso
         )
-        return [r.to_public_dict() for r in reports]
+        return [r.to_public_dict(viewer_user_id=viewer_user_id) for r in reports]
 
     def update_review_status(self, report_id: str, new_status: ReviewStatus, *, category=None, severity=None) -> Optional[CommunityReport]:
         """Updates the review status of an existing report.
@@ -188,17 +190,53 @@ class ReportStore:
             self._commit_unlocked({**self._reports, report_id: report})
             return report
 
-    def record_vote(self, report_id: str, vote: str) -> Optional[CommunityReport]:
-        """Increment `still_issue_votes` or `fixed_votes` on an existing report."""
+    def get_user_votes_map(self, user_id: str) -> Dict[str, str]:
+        """Return `{report_id: vote}` for a specific signed-in user."""
+        if not user_id:
+            return {}
+        with self._lock:
+            out: Dict[str, str] = {}
+            for rid, rep in self._reports.items():
+                v = rep.votes_by_user.get(user_id)
+                if v:
+                    out[rid] = v
+            return out
+
+    def get_user_vote(self, report_id: str, user_id: str) -> Optional[str]:
+        if not user_id:
+            return None
+        with self._lock:
+            rep = self._reports.get(report_id)
+            return rep.votes_by_user.get(user_id) if rep else None
+
+    def record_vote(self, report_id: str, vote: str, user_id: str) -> Optional[CommunityReport]:
+        """
+        Record or switch a user's single vote ('still_issue' or 'fixed').
+        Idempotent when the user clicks the same option repeatedly (prevents vote spam).
+        Sets transient `vote_changed` attribute on the returned report.
+        """
+        if not user_id:
+            raise ValueError("A signed-in user_id is required to vote.")
         with self._lock:
             report = self._reports.get(report_id)
             if not report:
                 return None
             report = copy(report)
+            report.votes_by_user = dict(report.votes_by_user)
+            prev_vote = report.votes_by_user.get(user_id)
+            if prev_vote == vote:
+                report.vote_changed = False
+                return report
+            if prev_vote == "fixed":
+                report.fixed_votes = max(0, int(report.fixed_votes) - 1)
+            elif prev_vote == "still_issue":
+                report.still_issue_votes = max(0, int(report.still_issue_votes) - 1)
             if vote == "fixed":
-                report.fixed_votes += 1
+                report.fixed_votes = int(report.fixed_votes) + 1
             else:
-                report.still_issue_votes += 1
+                report.still_issue_votes = int(report.still_issue_votes) + 1
+            report.votes_by_user[user_id] = vote
+            report.vote_changed = True
             self._commit_unlocked({**self._reports, report_id: report})
             return report
 

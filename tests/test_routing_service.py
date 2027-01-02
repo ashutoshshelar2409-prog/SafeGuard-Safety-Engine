@@ -90,6 +90,37 @@ class TestRoutingService(unittest.TestCase):
         self.assertEqual(result["status"], "success")
         self.assertEqual(result["total_routes_evaluated"], 2)
 
+    def test_bbox_prefilter_and_downsampling_preserve_results(self):
+        from src.processing.route_processing import downsample_coordinates, filter_data_near_route
+        import pandas as pd
+
+        dense = [{"latitude": 12.97 + i * 0.0002, "longitude": 77.59 + i * 0.0002} for i in range(250)]
+        reduced = downsample_coordinates(dense, max_points=80)
+        self.assertLessEqual(len(reduced), 80)
+        self.assertEqual(reduced[0], dense[0])
+        self.assertEqual(reduced[-1], dense[-1])
+
+        df = pd.DataFrame([
+            {"latitude": 12.9710, "longitude": 77.5910},  # near route
+            {"latitude": 13.5000, "longitude": 78.2000},  # far away (must be excluded by bbox)
+        ])
+        near = filter_data_near_route(reduced, df, radius_km=1.0)
+        self.assertEqual(len(near), 1)
+        self.assertAlmostEqual(float(near.iloc[0]["latitude"]), 12.9710)
+
+    def test_single_reports_provider_call_per_calculate(self):
+        from src.services.safety_engine import SafetyEngine
+        calls = {"n": 0}
+
+        def counting_provider():
+            calls["n"] += 1
+            return []
+
+        engine = SafetyEngine(data_dir="data/raw", community_reports_provider=counting_provider)
+        svc = RoutingService(provider=self.mock_provider, adapter=SafetyEngineAdapter(engine=engine, data_dir="data/raw"))
+        svc.calculate_routes(self.request, preferred_ranking="safest")
+        self.assertEqual(calls["n"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

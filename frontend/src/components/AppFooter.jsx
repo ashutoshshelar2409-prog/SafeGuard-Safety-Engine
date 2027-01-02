@@ -31,8 +31,8 @@ export default function AppFooter({ onNavigate, onOpenReport }) {
         <div className="footer-links-col">
           <h3 className="footer-heading">Trust &amp; Moderation</h3>
           <p className="footer-note">
-            Public reports exclude reporter names, phone numbers, and device identifiers. Evidence photos
-            are restricted to authorized moderators.
+            Sign-in is required to submit reports or vote. Public reports never expose reporter names,
+            emails, or account IDs; reporter details and evidence photos are restricted to authorized moderators.
           </p>
           <a href="/admin" className="footer-admin-link" onClick={(e) => go(e, "/admin")}>
             <Shield size={13} aria-hidden="true" />

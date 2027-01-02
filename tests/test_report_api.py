@@ -10,6 +10,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from src.api.app import create_app
+from src.api.auth import ClerkUser
 from src.models.community_report import IncidentCategory, ReviewStatus
 from src.services.community_service import CommunityReportService
 from src.storage.report_store import ReportStore
@@ -18,9 +19,14 @@ from src.storage.report_store import ReportStore
 class TestReportAPI(unittest.TestCase):
 
     def setUp(self):
+        def _test_auth(_request, required=True, include_profile=False):
+            return ClerkUser(user_id="user_test_1", name="Test Walker", email="walker@example.com")
+
         self.store = ReportStore(persistence_file=None, seed_file=None)
         self.service = CommunityReportService(store=self.store)
-        self.client = TestClient(create_app(report_service=self.service, enable_scheduler=False))
+        self.client = TestClient(
+            create_app(report_service=self.service, auth_verifier=_test_auth, enable_scheduler=False)
+        )
         self._orig_allow_insecure = os.environ.get("SAFEGUARD_ALLOW_INSECURE_ADMIN")
         os.environ["SAFEGUARD_ALLOW_INSECURE_ADMIN"] = "1"
 

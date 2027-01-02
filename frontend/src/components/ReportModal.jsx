@@ -5,12 +5,14 @@ import {
   CheckCircle2,
   Eye,
   Lightbulb,
+  Lock,
   MapPin,
   MessageSquarePlus,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
   Trash2,
+  UserCheck,
   Wrench,
   X,
 } from "lucide-react";
@@ -51,7 +53,11 @@ export default function ReportModal({
   pickedLocation,
   onRequestMapPick,
   onSubmit,
+  clerkEnabled = false,
+  auth = null,
 }) {
+  const isSignedIn = Boolean(auth?.isSignedIn);
+  const reporterLabel = auth?.displayName || auth?.email || "Signed-in account";
   const dialogRef = useRef(null);
   const fileInputRef = useRef(null);
 
@@ -172,6 +178,11 @@ export default function ReportModal({
     if (submitting) return;
     setServerError("");
 
+    if (!isSignedIn) {
+      setServerError("Please sign in before submitting a report.");
+      return;
+    }
+
     if (!Number.isFinite(pickedLocation?.latitude) || !Number.isFinite(pickedLocation?.longitude)) {
       setServerError("Please pin a location on the map or use your current spot first.");
       return;
@@ -271,14 +282,51 @@ export default function ReportModal({
               </Button>
             </div>
           </div>
+        ) : !isSignedIn ? (
+          <div className="report-signin-gate" role="region" aria-label="Sign in required to report">
+            <div className="admin-lock-badge" aria-hidden="true">
+              <Lock size={20} />
+            </div>
+            <h3 className="section-title-sm" style={{ margin: 0 }}>Sign in to submit a report</h3>
+            <p className="report-success-copy">
+              To prevent spam and keep community reports accountable, you need to sign in before submitting
+              an issue. Your name and email are visible <strong>only to authorized moderators</strong> and are
+              never shown publicly.
+            </p>
+            {clerkEnabled && auth?.openSignIn ? (
+              <div className="dialog-footer" style={{ width: "100%", justifyContent: "center" }}>
+                <Button variant="secondary" onClick={handleDone}>
+                  Cancel
+                </Button>
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    onClose();
+                    auth.openSignIn();
+                  }}
+                >
+                  Sign in to report
+                </Button>
+              </div>
+            ) : (
+              <p className="inline-error" style={{ margin: 0 }}>
+                Sign-in is not configured in this environment yet. Reporting is disabled until authentication is enabled.
+              </p>
+            )}
+          </div>
         ) : (
           <form onSubmit={handleSubmit} className="report-form">
+            <div className="report-signed-in-chip">
+              <UserCheck size={14} aria-hidden="true" />
+              <span>Reporting as <strong>{reporterLabel}</strong> (visible to moderators only)</span>
+            </div>
+
             <div className="privacy-banner">
               <ShieldCheck size={16} aria-hidden="true" />
               <div>
                 <strong>Public vs. private:</strong> Category, description, and pinned location become public
-                only after moderator verification. Evidence photos remain moderator-only. Names, phone numbers,
-                and device IDs are never stored.
+                only after moderator verification. Your signed-in account name and email, along with any evidence
+                photo, are stored strictly for authorized moderators and are never shown publicly.
               </div>
             </div>
 

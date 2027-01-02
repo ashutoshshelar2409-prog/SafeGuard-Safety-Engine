@@ -45,7 +45,12 @@ class CommunityReportService:
         self.classifier = classifier or HybridIncidentClassifier()
         self.duplicate_detector = duplicate_detector or DuplicateDetector()
 
-    def submit_report(self, payload: Dict[str, Any]) -> Tuple[CommunityReport, Dict[str, Any]]:
+    def submit_report(
+        self,
+        payload: Dict[str, Any],
+        *,
+        reporter: Optional[Dict[str, Optional[str]]] = None,
+    ) -> Tuple[CommunityReport, Dict[str, Any]]:
         """
         Validates, classifies, checks duplicates, and stores a new community incident report.
 
@@ -85,7 +90,8 @@ class CommunityReportService:
         if isinstance(raw_image, str) and raw_image.strip():
             image_url = self._save_report_image(raw_image.strip())
 
-        # Step 4: Construct candidate report object
+        # Step 4: Construct candidate report object (reporter identity comes strictly from verified auth)
+        reporter_info = reporter or {}
         report = CommunityReport(
             report_id=CommunityReport.generate_id(),
             description=description,
@@ -98,6 +104,9 @@ class CommunityReportService:
             severity=sanitized_data.get("severity", 1),
             classification_result=clf_result,
             image_url=image_url,
+            reporter_user_id=reporter_info.get("user_id") or None,
+            reporter_name=reporter_info.get("name") or None,
+            reporter_email=reporter_info.get("email") or None,
         )
 
         # Step 5: Duplicate detection against existing reports
@@ -172,9 +181,10 @@ class CommunityReportService:
         lon: Optional[float] = None,
         radius_km: Optional[float] = None,
         time_window: Optional[str] = None,
-        since_iso: Optional[str] = None
+        since_iso: Optional[str] = None,
+        viewer_user_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
-        """Retrieves public-facing sanitized reports."""
+        """Retrieves public-facing sanitized reports (never includes reporter PII)."""
         return self.store.list_public_reports(
             status=status,
             category=category,
@@ -182,7 +192,8 @@ class CommunityReportService:
             lon=lon,
             radius_km=radius_km,
             time_window=time_window,
-            since_iso=since_iso
+            since_iso=since_iso,
+            viewer_user_id=viewer_user_id,
         )
 
     def get_admin_reports(
@@ -195,7 +206,7 @@ class CommunityReportService:
         time_window: Optional[str] = None,
         since_iso: Optional[str] = None
     ) -> List[Dict[str, Any]]:
-        """Retrieves moderator reports including attached evidence photo URLs."""
+        """Retrieves moderator reports including attached evidence photo URLs and reporter identity."""
         rows = self.store.list_reports(
             status=status,
             category=category,
@@ -205,12 +216,7 @@ class CommunityReportService:
             time_window=time_window,
             since_iso=since_iso
         )
-        out = []
-        for r in rows:
-            d = r.to_public_dict()
-            d["image_url"] = r.image_url
-            out.append(d)
-        return out
+        return [r.to_admin_dict() for r in rows]
 
     def get_report(self, report_id: str) -> Optional[Dict[str, Any]]:
         """Retrieves a single public-sanitized report by ID."""
@@ -260,16 +266,21 @@ class CommunityReportService:
 
         return updated.to_public_dict(), event
 
-    def vote_on_report(self, report_id: str, vote: str) -> Optional[Dict[str, Any]]:
-        """Record a community 'still_issue' or 'fixed' vote on a verified report."""
+    def vote_on_report(self, report_id: str, vote: str, *, user_id: str) -> Optional[Tuple[Dict[str, Any], bool]]:
+        """Record or switch a single community 'still_issue' or 'fixed' vote for a signed-in user."""
+        if not user_id:
+            raise ReportValidationError(["Sign in is required to vote."])
         normalized = (vote or "").strip().lower()
         if normalized not in ("still_issue", "fixed"):
             raise ReportValidationError(["Vote must be 'still_issue' or 'fixed'."])
         existing = self.store.get_report(report_id)
         if not existing or existing.review_status != ReviewStatus.VERIFIED:
             return None
-        updated = self.store.record_vote(report_id, normalized)
-        return updated.to_public_dict() if updated else None
+        updated = self.store.record_vote(report_id, normalized, user_id=user_id)
+        if not updated:
+            return None
+        changed = bool(getattr(updated, "vote_changed", True))
+        return updated.to_public_dict(user_vote=normalized), changed
 
     def export_verified_reports_for_safety_engine(self) -> List[Dict[str, Any]]:
         """
